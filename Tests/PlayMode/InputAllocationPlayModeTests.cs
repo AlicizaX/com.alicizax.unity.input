@@ -8,6 +8,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.InputSystem.UI;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 
@@ -532,6 +533,90 @@ namespace AlicizaX.Input.Tests
                 InputTestViews.UnbindAll();
                 UnityEngine.Object.DestroyImmediate(root);
                 UnityEngine.Object.DestroyImmediate(events);
+                if (previous != null) EventSystem.current = previous;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator KeyboardNavigationRecoveryAllocatesZeroBytes()
+        {
+            EventSystem previous = EventSystem.current;
+            var keyboard = AddKeyboard();
+            var actions = ScriptableObject.CreateInstance<InputActionAsset>();
+            var map = actions.AddActionMap("UI");
+            var move = map.AddAction("Navigate", InputActionType.PassThrough);
+            move.AddCompositeBinding("2DVector")
+                .With("Up", "<Keyboard>/upArrow")
+                .With("Down", "<Keyboard>/downArrow")
+                .With("Left", "<Keyboard>/leftArrow")
+                .With("Right", "<Keyboard>/rightArrow");
+            var moveReference = InputActionReference.Create(move);
+            var eventRoot = new GameObject("alloc-kb-nav-events");
+            eventRoot.SetActive(false);
+            var eventSystem = eventRoot.AddComponent<EventSystem>();
+            var module = eventRoot.AddComponent<InputSystemUIInputModule>();
+            module.actionsAsset = actions;
+            module.move = moveReference;
+            eventRoot.SetActive(true);
+            EventSystem.current = eventSystem;
+            var scopeRoot = new GameObject("alloc-kb-nav-scope", typeof(RectTransform), typeof(Canvas));
+            scopeRoot.SetActive(false);
+            try
+            {
+                UXInput.Navigation.SetRequireSelection(true, false);
+                scopeRoot.layer = UIComponent.UIShowLayer;
+                var scope = scopeRoot.AddComponent<NavigationScope>();
+                SetScope(scope, "_holder", InputTestViews.Bind(scopeRoot).GetHolder());
+                scopeRoot.SetActive(true);
+
+                var buttonObject = new GameObject("alloc-kb-nav-button", typeof(RectTransform), typeof(Button));
+                buttonObject.transform.SetParent(scopeRoot.transform, false);
+                var button = buttonObject.GetComponent<Button>();
+                scope.RegisterSelectable(button);
+                scope.DefaultSelectable = button;
+
+                // 等待一帧激活 InputSystemUIInputModule，使 eventSystem.currentInputModule 就绪。
+                yield return null;
+                var pressed = new KeyboardState(Key.DownArrow);
+                var released = new KeyboardState();
+
+                void Loop()
+                {
+                    for (int i = 0; i < 200; i++)
+                    {
+                        eventSystem.SetSelectedGameObject(null);
+                        InputSystem.QueueStateEvent(keyboard, pressed);
+                        InputSystem.Update();
+                        InputSystem.QueueStateEvent(keyboard, released);
+                        InputSystem.Update();
+                    }
+                }
+
+                Loop();
+                Assert.That(eventSystem.currentSelectedGameObject, Is.SameAs(buttonObject));
+
+                long bytes = 0;
+                int allocations = 0;
+                yield return InputAllocationCapture.Measure(
+                    "navigation-keyboard-move-recovery",
+                    Loop,
+                    (measuredBytes, measuredAllocations) =>
+                    {
+                        bytes = measuredBytes;
+                        allocations = measuredAllocations;
+                    });
+
+                Assert.That(bytes, Is.Zero, "steady-state keyboard navigation focus recovery must not allocate");
+                Assert.That(allocations, Is.Zero);
+            }
+            finally
+            {
+                UXInput.Shutdown();
+                InputTestViews.UnbindAll();
+                if (scopeRoot != null) UnityEngine.Object.DestroyImmediate(scopeRoot);
+                if (eventRoot != null) UnityEngine.Object.DestroyImmediate(eventRoot);
+                UnityEngine.Object.DestroyImmediate(moveReference);
+                UnityEngine.Object.DestroyImmediate(actions);
                 if (previous != null) EventSystem.current = previous;
             }
         }

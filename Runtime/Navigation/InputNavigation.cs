@@ -4,6 +4,7 @@ using AlicizaX.UI.Runtime;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
 namespace AlicizaX.Input
@@ -57,7 +58,7 @@ namespace AlicizaX.Input
             }
         }
 
-        /// <summary>键鼠是否自动补选有效控件。默认 false；失效或被遮挡的焦点仍会清理。</summary>
+        /// <summary>键鼠是否始终自动补选有效控件。默认 false（允许无选中态，但按键盘导航方向键时会按需补选）；失效或被遮挡的焦点仍会清理。</summary>
         public bool KeyboardRequireSelection
         {
             get => _keyboardRequireSelection;
@@ -144,7 +145,9 @@ namespace AlicizaX.Input
         }
 
         /// <summary>立即全量刷新：解析各 scope 的存活、遮挡、候选控件，并应用 EventSystem 选择。</summary>
-        internal void Refresh()
+        internal void Refresh() => Refresh(false);
+
+        private void Refresh(bool recoverSelection)
         {
             _refreshRequested = true;
             EventSystem eventSystem = EventSystem.current;
@@ -174,7 +177,7 @@ namespace AlicizaX.Input
                     if (_refreshRequested) continue;
                     bool scopeChanged = _topScope != nextScope;
                     _topScope = nextScope;
-                    ApplySelection(eventSystem, scopeChanged, currentSelected, selection, preferred);
+                    ApplySelection(eventSystem, scopeChanged, currentSelected, selection, preferred, recoverSelection);
                 } while (_refreshRequested);
             }
             finally
@@ -185,7 +188,9 @@ namespace AlicizaX.Input
 
         private void OnAfterUpdate()
         {
-            if (NeedsRefresh()) Refresh();
+            bool needsRefresh = NeedsRefresh();
+            bool recoverSelection = ShouldRecoverOnNavigationMove(needsRefresh);
+            if (needsRefresh || recoverSelection) Refresh(recoverSelection);
         }
 
         /// <summary>
@@ -300,7 +305,7 @@ namespace AlicizaX.Input
         }
 
         private void ApplySelection(EventSystem eventSystem, bool scopeChanged,
-            GameObject currentSelected, Selectable selection, Selectable preferred)
+            GameObject currentSelected, Selectable selection, Selectable preferred, bool recoverSelection)
         {
             if (eventSystem == null) return;
 
@@ -327,7 +332,7 @@ namespace AlicizaX.Input
                 }
             }
 
-            if (!requireSelection || _topScope == null) return;
+            if ((!requireSelection && !recoverSelection) || _topScope == null) return;
 
             if (preferred != null) SetSelected(eventSystem, preferred.gameObject);
         }
@@ -351,6 +356,37 @@ namespace AlicizaX.Input
             InputWatch.InputType inputType = _watch.CurrentInputType;
             return (inputType == InputWatch.InputType.Gamepad && _gamepadRequireSelection)
                    || (inputType == InputWatch.InputType.KeyboardMouse && _keyboardRequireSelection);
+        }
+
+        /// <summary>
+        /// 键鼠未开启强制补选时，若无有效选中（或待刷新）且本步收到键盘方向导航输入，
+        /// 同步补选顶层可用导航域的首选控件，使随后 EventSystem.Update 派发的 Move 能直接生效。
+        /// </summary>
+        private bool ShouldRecoverOnNavigationMove(bool needsRefresh)
+        {
+            if (_scopeCount == 0 || _keyboardRequireSelection || _watch.CurrentInputType != InputWatch.InputType.KeyboardMouse)
+                return false;
+
+            EventSystem eventSystem = EventSystem.current;
+            if (eventSystem == null || !eventSystem.sendNavigationEvents)
+                return false;
+
+            if (!needsRefresh && eventSystem.currentSelectedGameObject != null)
+                return false;
+
+            if (eventSystem.currentInputModule is not InputSystemUIInputModule module)
+                return false;
+
+            InputActionReference moveReference = module.move;
+            InputAction moveAction = moveReference != null ? moveReference.action : null;
+            if (moveAction == null || !moveAction.enabled || !moveAction.WasPerformedThisFrame())
+                return false;
+
+            if (moveAction.activeControl?.device is not Keyboard || moveAction.activeValueType != typeof(Vector2))
+                return false;
+
+            Vector2 move = moveAction.ReadValue<Vector2>();
+            return !Mathf.Approximately(move.x, 0f) || !Mathf.Approximately(move.y, 0f);
         }
 
         /// <summary>
