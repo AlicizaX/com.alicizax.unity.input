@@ -20,13 +20,12 @@ namespace AlicizaX.Input
         internal InputGlyph(
             InputGlyphDatabase database,
             InputWatch watch,
-            InputBindingVersion bindingVersion,
-            InputBindingDisplayCache displayCache)
+            InputBindingVersion bindingVersion)
         {
             _database = database;
             _watch = watch;
             _bindingVersion = bindingVersion;
-            _displayCache = displayCache;
+            _displayCache = new InputBindingDisplayCache(bindingVersion);
         }
 
         private readonly Dictionary<string, string> DisplayNameCache =

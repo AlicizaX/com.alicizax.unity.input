@@ -7,8 +7,8 @@ using UnityEngine.InputSystem;
 namespace AlicizaX.Input
 {
     /// <summary>
-    /// 绑定显示文本缓存。Rebind 与 Glyph 都需要 <c>GetBindingDisplayString</c> 且要求稳态零分配，
-    /// 由 <see cref="UXInput"/> 创建一份注入两者，避免一方借用另一方的内部缓存。
+    /// 绑定显示文本缓存，由 <see cref="InputGlyph"/> 持有：<c>GetBindingDisplayString</c> 每次都会分配，缓存后稳态零分配，
+    /// 已生效的绑定变化（<see cref="InputBindingVersion.Value"/> 推进）时整体失效。
     /// </summary>
     internal sealed class InputBindingDisplayCache
     {

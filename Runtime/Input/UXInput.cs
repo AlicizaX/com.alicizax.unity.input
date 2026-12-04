@@ -35,12 +35,11 @@ namespace AlicizaX.Input
                     "UXInput is already initialized. Only one InputService may own the input lifecycle.");
 
             _bindingVersion = new InputBindingVersion();
-            var displayCache = new InputBindingDisplayCache(_bindingVersion);
 
             Watch = new InputWatch();
             Reader = new InputReader(actions, _bindingVersion);
-            Rebind = new InputRebind(Reader, _bindingVersion, displayCache, bindingFilePath);
-            Glyph = new InputGlyph(glyphDatabase, Watch, _bindingVersion, displayCache);
+            Rebind = new InputRebind(Reader, _bindingVersion, bindingFilePath);
+            Glyph = new InputGlyph(glyphDatabase, Watch, _bindingVersion);
             Haptics = new InputHaptics();
             Navigation = new InputNavigation(Watch);
             Hotkey = new InputHotkey(Reader);

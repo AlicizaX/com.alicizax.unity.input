@@ -25,20 +25,20 @@ namespace AlicizaX.Input.Tests
         public void RebindSelectionHonorsBindingGroup()
         {
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, "KeyboardMouse", null),
+                InputBindingResolver.SelectForRebind(_fire, null, "KeyboardMouse", null, 0),
                 Is.EqualTo(0));
 
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, "Gamepad", null),
+                InputBindingResolver.SelectForRebind(_fire, null, "Gamepad", null, 0),
                 Is.EqualTo(1));
 
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, "Xbox", null),
+                InputBindingResolver.SelectForRebind(_fire, null, "Xbox", null, 0),
                 Is.EqualTo(1),
                 "multi-token groups must match a single token");
 
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, "UnmatchedGroup", null),
+                InputBindingResolver.SelectForRebind(_fire, null, "UnmatchedGroup", null, 0),
                 Is.EqualTo(-1),
                 "an explicit target must not select an unrelated binding");
         }
@@ -47,14 +47,14 @@ namespace AlicizaX.Input.Tests
         public void RebindSelectionHonorsRequiredControlPath()
         {
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, null, "<Gamepad>"),
+                InputBindingResolver.SelectForRebind(_fire, null, null, new[] { "<Gamepad>" }, 0),
                 Is.EqualTo(1));
 
             Assert.That(
-                InputBindingResolver.SelectForRebind(_fire, null, null, "<Keyboard>"),
+                InputBindingResolver.SelectForRebind(_fire, null, null, new[] { "<Keyboard>" }, 0),
                 Is.EqualTo(0));
 
-            Assert.That(InputBindingResolver.SelectForRebind(_fire, null, null, "<Touchscreen>"), Is.EqualTo(-1));
+            Assert.That(InputBindingResolver.SelectForRebind(_fire, null, null, new[] { "<Touchscreen>" }, 0), Is.EqualTo(-1));
         }
 
         [Test]
@@ -85,7 +85,7 @@ namespace AlicizaX.Input.Tests
         {
             InputProfileCatalog.TryGet(InputWatch.InputProfile.KeyboardMouse, out InputProfileInfo info);
 
-            int rebindIndex = InputBindingResolver.SelectForRebind(_move, "Up", null, "<Keyboard>");
+            int rebindIndex = InputBindingResolver.SelectForRebind(_move, "Up", null, new[] { "<Keyboard>" }, 0);
             Assert.That(rebindIndex, Is.GreaterThanOrEqualTo(0));
             Assert.That(_move.bindings[rebindIndex].name, Is.EqualTo("Up"));
 

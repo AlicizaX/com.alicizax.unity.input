@@ -1,6 +1,8 @@
 #if INPUTSYSTEM_SUPPORT
 using System;
+using System.Collections.Generic;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Utilities;
 
 namespace AlicizaX.Input
 {
@@ -10,24 +12,31 @@ namespace AlicizaX.Input
     internal static class InputBindingResolver
     {
         /// <summary>
-        /// 为交互式重绑定选择符合指定部分、分组或限定路径的绑定。
+        /// 为重绑定选择绑定：先按组合部分过滤（未指定部分时跳过所有组合绑定），再按设备匹配，最后取第 <paramref name="slot"/> 条。
+        /// 设备匹配见 <see cref="RebindRequest"/>：绑定声明了分组且给了 <paramref name="bindingGroup"/> 时只看分组，
+        /// 否则看默认路径是否以 <paramref name="controlPaths"/> 中任一前缀开头；两者都没给时接受任何绑定。
         /// </summary>
         internal static int SelectForRebind(
             InputAction action,
             string compositePartName,
             string bindingGroup,
-            string requiredControlPath)
+            IReadOnlyList<string> controlPaths,
+            int slot)
         {
-            if (action == null)
+            if (action == null || slot < 0)
             {
                 return -1;
             }
 
             bool searchingForCompositePart = !string.IsNullOrEmpty(compositePartName);
-
-            for (int i = 0; i < action.bindings.Count; i++)
+            ReadOnlyArray<InputBinding> bindings = action.bindings;
+            for (int i = 0; i < bindings.Count; i++)
             {
-                InputBinding binding = action.bindings[i];
+                InputBinding binding = bindings[i];
+                if (binding.isComposite)
+                {
+                    continue;
+                }
 
                 if (searchingForCompositePart)
                 {
@@ -37,12 +46,12 @@ namespace AlicizaX.Input
                         continue;
                     }
                 }
-                else if (binding.isComposite)
+                else if (binding.isPartOfComposite)
                 {
                     continue;
                 }
 
-                if (MatchesRebindTarget(binding, bindingGroup, requiredControlPath))
+                if (MatchesRebindTarget(binding, bindingGroup, controlPaths) && slot-- == 0)
                 {
                     return i;
                 }
@@ -196,20 +205,30 @@ namespace AlicizaX.Input
         private static bool MatchesRebindTarget(
             in InputBinding binding,
             string bindingGroup,
-            string requiredControlPath)
+            IReadOnlyList<string> controlPaths)
         {
-            if (!string.IsNullOrEmpty(requiredControlPath))
-            {
-                return InputStringUtility.StartsWith(binding.path, requiredControlPath)
-                       || InputStringUtility.StartsWith(binding.effectivePath, requiredControlPath);
-            }
-
-            if (!string.IsNullOrEmpty(bindingGroup))
+            if (!string.IsNullOrEmpty(bindingGroup) && !string.IsNullOrWhiteSpace(binding.groups))
             {
                 return InputStringUtility.ContainsGroup(binding.groups, bindingGroup);
             }
 
-            return true;
+            if (controlPaths == null || controlPaths.Count == 0)
+            {
+                return string.IsNullOrEmpty(bindingGroup);
+            }
+
+            // 按默认路径判断设备：重绑定到别的设备前缀（例如键盘键改成鼠标侧键）后仍属于原来的设备绑定集。
+            // 默认路径为空的占位绑定只能按已生效路径判断；从未绑定过的占位绑定要靠绑定分组才能选中。
+            string path = string.IsNullOrEmpty(binding.path) ? binding.effectivePath : binding.path;
+            for (int i = 0; i < controlPaths.Count; i++)
+            {
+                if (InputPathOverlap.MatchesPrefix(path, controlPaths[i]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

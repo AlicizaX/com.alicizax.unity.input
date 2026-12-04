@@ -1,448 +1,192 @@
 #if INPUTSYSTEM_SUPPORT
-using System;
-using System.Collections.Generic;
-using AlicizaX;
 using AlicizaX.Input;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
+/// <summary>
+/// 单条绑定的重绑定示例：按 <see cref="target"/> 修改键鼠或手柄绑定，改动先暂存，Apply 生效并保存，Discard 放弃。
+/// 设置界面通常每个动作一行、键鼠和手柄各一列，每列就是一个这样的绑定。
+/// </summary>
 public sealed class TestRebindScript : MonoBehaviour
 {
-    private const string NullBinding = "__NULL__";
-
     [Header("UI")]
     [SerializeField] private Button rebindButton;
-    [SerializeField] private Button confirmButton;
+    [SerializeField] private Button applyButton;
     [SerializeField] private Button discardButton;
     [SerializeField] private Button resetButton;
     [SerializeField] private TextMeshProUGUI bindingText;
     [SerializeField] private TextMeshProUGUI statusText;
     [SerializeField] private Image bindingIcon;
 
-    [Header("Action")]
+    [Header("Binding")]
     [SerializeField] private InputActionReference actionReference;
     [Tooltip("Used when Action Reference is empty. Must be the full path, for example \"Gameplay/Jump\".")]
     [SerializeField] private string actionName = "Gameplay/Jump";
     [Tooltip("For composite bindings, use part names such as Up, Down, Left, or Right. Leave empty for a normal binding.")]
     [SerializeField] private string compositePartName;
+    [SerializeField] private RebindTarget target = RebindTarget.KeyboardMouse;
+    [SerializeField] private RebindConflictPolicy conflictPolicy = RebindConflictPolicy.Swap;
 
-    [Header("Behavior")]
-    [SerializeField] private bool autoConfirm;
-
-    private bool _isConfirming;
-    private bool _hasPendingChange;
-    private RebindChange _pendingChange;
+    private InputRebind _rebind;
+    private InputWatch _watch;
 
     private void OnEnable()
     {
-        if (rebindButton != null)
-        {
-            rebindButton.onClick.AddListener(StartRebind);
-        }
+        Listen(rebindButton, StartRebind, true);
+        Listen(applyButton, ApplyPrepared, true);
+        Listen(discardButton, DiscardPrepared, true);
+        Listen(resetButton, ResetBinding, true);
 
-        if (confirmButton != null)
-        {
-            confirmButton.onClick.AddListener(ConfirmPrepared);
-        }
-
-        if (discardButton != null)
-        {
-            discardButton.onClick.AddListener(DiscardPrepared);
-        }
-
-        if (resetButton != null)
-        {
-            resetButton.onClick.AddListener(ResetToDefault);
-        }
-
-        UXInput.Watch.OnContextChanged += OnDeviceContextChanged;
-        UXInput.Rebind.OnBindingsChanged += OnBindingsChanged;
-        UXInput.Rebind.OnRebindPrepared += OnRebindPrepare;
-        UXInput.Rebind.OnRebindStarted += OnRebindStart;
-        UXInput.Rebind.OnRebindEnded += OnRebindEnd;
-        UXInput.Rebind.OnBindingConflict += OnRebindConflict;
-        UXInput.Rebind.OnApply += OnApply;
+        // 缓存实例：输入层关闭后模块属性为 null，退订要对订阅时的实例进行。
+        _rebind = UXInput.Rebind;
+        _watch = UXInput.Watch;
+        _rebind.OnRebindStarted += OnRebindStarted;
+        _rebind.OnRebindEnded += OnRebindEnded;
+        _rebind.OnPendingChanged += RefreshView;
+        _rebind.OnBindingsChanged += RefreshView;
+        _watch.OnContextChanged += OnContextChanged;
 
         RefreshView();
     }
 
     private void OnDisable()
     {
-        if (rebindButton != null)
-        {
-            rebindButton.onClick.RemoveListener(StartRebind);
-        }
+        Listen(rebindButton, StartRebind, false);
+        Listen(applyButton, ApplyPrepared, false);
+        Listen(discardButton, DiscardPrepared, false);
+        Listen(resetButton, ResetBinding, false);
 
-        if (confirmButton != null)
-        {
-            confirmButton.onClick.RemoveListener(ConfirmPrepared);
-        }
+        _rebind.OnRebindStarted -= OnRebindStarted;
+        _rebind.OnRebindEnded -= OnRebindEnded;
+        _rebind.OnPendingChanged -= RefreshView;
+        _rebind.OnBindingsChanged -= RefreshView;
+        _watch.OnContextChanged -= OnContextChanged;
+        _rebind = null;
+        _watch = null;
+    }
 
-        if (discardButton != null)
+    private RebindRequest Request
+    {
+        get
         {
-            discardButton.onClick.RemoveListener(DiscardPrepared);
+            RebindRequest request = RebindRequest.For(target).WithConflictPolicy(conflictPolicy);
+            return string.IsNullOrWhiteSpace(compositePartName) ? request : request.WithCompositePart(compositePartName);
         }
+    }
 
-        if (resetButton != null)
-        {
-            resetButton.onClick.RemoveListener(ResetToDefault);
-        }
-
-        if (!UXInput.IsInitialized)
-        {
-            return; // 输入层已关闭：事件随实例一起释放，无需退订
-        }
-
-        UXInput.Watch.OnContextChanged -= OnDeviceContextChanged;
-        UXInput.Rebind.OnBindingsChanged -= OnBindingsChanged;
-        UXInput.Rebind.OnRebindPrepared -= OnRebindPrepare;
-        UXInput.Rebind.OnRebindStarted -= OnRebindStart;
-        UXInput.Rebind.OnRebindEnded -= OnRebindEnd;
-        UXInput.Rebind.OnBindingConflict -= OnRebindConflict;
-        UXInput.Rebind.OnApply -= OnApply;
+    private bool TryGetBinding(out InputBindingRef binding)
+    {
+        binding = default;
+        InputAction action = actionReference != null && actionReference.action != null
+            ? actionReference.action
+            : UXInput.Reader.TryResolveAction(actionName, out InputAction found) ? found : null;
+        return action != null && _rebind.TryResolve(action, Request, out binding);
     }
 
     private void StartRebind()
     {
-        string resolvedActionName = ResolveActionName();
-        if (string.IsNullOrEmpty(resolvedActionName))
-        {
-            SetStatus("Action is not configured.");
-            return;
-        }
-
-        string partName = NormalizeCompositePartName();
-        bool started = string.IsNullOrEmpty(partName)
-            ? UXInput.Rebind.Begin(resolvedActionName)
-            : UXInput.Rebind.Begin(
-                resolvedActionName,
-                RebindRequest.Default.WithCompositePart(partName));
-
-        if (!started)
-        {
-            SetStatus("Failed to start rebind.");
-            RefreshButtons();
-        }
+        if (TryGetBinding(out InputBindingRef binding))
+            _rebind.Begin(binding, Request);
+        else
+            SetStatus("No binding matches this action and device.");
     }
 
-    private void ConfirmPrepared()
+    private void ApplyPrepared()
     {
-        ConfirmPreparedInternal();
+        SetStatus(_rebind.ApplyPrepared() ? "Bindings applied." : "Failed to save bindings.");
     }
 
     private void DiscardPrepared()
     {
-        UXInput.Rebind.DiscardPrepared();
-        _hasPendingChange = false;
+        _rebind.DiscardPrepared();
+        SetStatus("Changes discarded.");
+    }
+
+    private void ResetBinding()
+    {
+        if (TryGetBinding(out InputBindingRef binding))
+            Report(_rebind.PrepareReset(binding, Request));
+    }
+
+    private void OnRebindStarted(InputBindingRef binding)
+    {
+        SetStatus(target == RebindTarget.Gamepad ? "Press a button. Start cancels." : "Press a key. Esc cancels.");
+        SetInteractable(false);
+    }
+
+    private void OnRebindEnded(RebindResult result)
+    {
+        Report(result);
+    }
+
+    private void OnContextChanged(InputWatch.InputContext context)
+    {
         RefreshView();
     }
 
-    private void ResetToDefault()
+    private void Report(in RebindResult result)
     {
-        ResetToDefaultInternal();
-    }
+        switch (result.Status)
+        {
+            case RebindStatus.Cancelled:
+                SetStatus("Rebind cancelled.");
+                break;
+            case RebindStatus.Rejected:
+                SetStatus("Already used by " + result.Conflicts[0] + ".");
+                break;
+            default:
+                SetStatus(result.HasConflicts ? "Swapped with " + result.Conflicts[0] + ". Apply to keep." : "Apply to keep.");
+                break;
+        }
 
-    private void OnDeviceContextChanged(InputWatch.InputContext context)
-    {
         RefreshView();
-    }
-
-    private void OnBindingsChanged()
-    {
-        RefreshView();
-    }
-
-    private void OnRebindStart()
-    {
-        SetStatus("Press a key. Esc cancels.");
-        SetButtonsInteractable(false);
-    }
-
-    private void OnRebindPrepare(RebindChange change)
-    {
-        if (!IsTargetChange(change))
-        {
-            return;
-        }
-
-        _pendingChange = change;
-        _hasPendingChange = true;
-        if (bindingText != null)
-        {
-            bindingText.text = GetDisplayNameForOverridePath(change.OverridePath);
-        }
-
-        SetStatus("Pending apply.");
-        SetButtonsInteractable(true);
-
-        if (autoConfirm)
-        {
-            ConfirmPreparedInternal();
-        }
-    }
-
-    private void OnRebindEnd(bool completed, RebindChange change)
-    {
-        if (change.IsValid && !IsTargetChange(change))
-        {
-            RefreshView();
-            return;
-        }
-
-        if (!completed)
-        {
-            SetStatus("Rebind cancelled.");
-        }
-
-        SetButtonsInteractable(true);
-        RefreshView();
-    }
-
-    private void OnRebindConflict(
-        RebindChange prepared,
-        IReadOnlyList<RebindChange> conflicts)
-    {
-        if (!IsTargetChange(prepared) && !ContainsTargetChange(conflicts))
-        {
-            return;
-        }
-
-        SetStatus("Conflict detected. Confirming will clear the conflicting binding.");
-        RefreshView();
-    }
-
-    private void OnApply(bool applied, IReadOnlyList<RebindChange> changes)
-    {
-        if (!ContainsTargetChange(changes))
-        {
-            RefreshButtons();
-            return;
-        }
-
-        _hasPendingChange = false;
-        SetStatus(applied ? "Binding applied." : "Pending binding discarded.");
-        RefreshView();
-    }
-
-    private bool ConfirmPreparedInternal()
-    {
-        if (_isConfirming)
-        {
-            return false;
-        }
-
-        _isConfirming = true;
-        SetButtonsInteractable(false);
-
-        try
-        {
-            bool applied = UXInput.Rebind.ConfirmApply();
-            if (!applied)
-            {
-                SetStatus("No pending binding.");
-            }
-
-            return applied;
-        }
-        catch (Exception exception)
-        {
-            Log.Exception(exception);
-            SetStatus("Failed to apply binding.");
-            return false;
-        }
-        finally
-        {
-            _isConfirming = false;
-            RefreshView();
-        }
-    }
-
-    private void ResetToDefaultInternal()
-    {
-        SetButtonsInteractable(false);
-
-        try
-        {
-            InputAction action = ResolveAction();
-            if (action == null)
-            {
-                SetStatus("Action is not configured.");
-                return;
-            }
-
-            string partName = NormalizeCompositePartName();
-            if (string.IsNullOrEmpty(partName))
-            {
-                UXInput.Rebind.Reset(action, RebindRequest.Default);
-            }
-            else
-            {
-                UXInput.Rebind.Reset(action, RebindRequest.Default.WithCompositePart(partName));
-            }
-
-            _hasPendingChange = false;
-            SetStatus("Binding reset.");
-        }
-        catch (Exception exception)
-        {
-            Log.Exception(exception);
-            SetStatus("Failed to reset bindings.");
-        }
-        finally
-        {
-            RefreshView();
-        }
     }
 
     private void RefreshView()
     {
-        InputAction action = ResolveAction();
-        string partName = NormalizeCompositePartName();
-        if (action == null)
-        {
-            if (bindingText != null)
-            {
-                bindingText.text = "<no action>";
-            }
-
-            if (bindingIcon != null)
-            {
-                bindingIcon.sprite = null;
-                bindingIcon.enabled = false;
-            }
-
-            SetStatus("Action is not configured.");
-            RefreshButtons();
-            return;
-        }
+        bool hasBinding = TryGetBinding(out InputBindingRef binding);
+        string path = hasBinding ? _rebind.GetPath(binding) : string.Empty;
 
         if (bindingText != null)
         {
-            string displayName = _hasPendingChange && IsTargetChange(_pendingChange)
-                ? GetDisplayNameForOverridePath(_pendingChange.OverridePath)
-                : UXInput.Glyph.GetDisplayName(action, partName);
-            bindingText.text = string.IsNullOrEmpty(displayName) ? "<unbound>" : displayName;
+            string display = UXInput.Glyph.GetDisplayName(path);
+            string text = !hasBinding ? "<none>" : string.IsNullOrEmpty(display) ? "<unbound>" : display;
+            bindingText.text = hasBinding && _rebind.IsPending(binding) ? text + " *" : text;
         }
 
         if (bindingIcon != null)
         {
-            bool hasSprite = UXInput.Glyph.TryGetSprite(action, partName, out Sprite sprite);
+            bool hasSprite = UXInput.Glyph.TryGetSprite(path, out Sprite sprite);
             bindingIcon.sprite = hasSprite ? sprite : null;
             bindingIcon.enabled = hasSprite;
         }
 
-        RefreshButtons();
+        SetInteractable(!_rebind.IsRebinding);
     }
 
-    private void RefreshButtons()
+    private void SetInteractable(bool interactable)
     {
-        SetButtonsInteractable(!_isConfirming);
-    }
-
-    private void SetButtonsInteractable(bool interactable)
-    {
-        bool hasPending = _hasPendingChange && UXInput.Rebind.HasPreparedRebinds;
-
-        if (rebindButton != null)
-        {
-            rebindButton.interactable = interactable;
-        }
-
-        if (confirmButton != null)
-        {
-            confirmButton.interactable = interactable && hasPending;
-        }
-
-        if (discardButton != null)
-        {
-            discardButton.interactable = interactable && hasPending;
-        }
-
-        if (resetButton != null)
-        {
-            resetButton.interactable = interactable;
-        }
+        bool hasPending = _rebind.HasPendingChanges;
+        if (rebindButton != null) rebindButton.interactable = interactable;
+        if (resetButton != null) resetButton.interactable = interactable;
+        if (applyButton != null) applyButton.interactable = interactable && hasPending;
+        if (discardButton != null) discardButton.interactable = interactable && hasPending;
     }
 
     private void SetStatus(string message)
     {
-        if (statusText != null)
-        {
-            statusText.text = message;
-        }
+        if (statusText != null) statusText.text = message;
     }
 
-    private InputAction ResolveAction()
+    // 未赋值的序列化字段在编辑器里是“假 null”，不能用 ?. 判断。
+    private static void Listen(Button button, UnityAction handler, bool add)
     {
-        if (actionReference != null && actionReference.action != null)
-        {
-            return actionReference.action;
-        }
-
-        return UXInput.Reader.TryResolveAction(actionName, out InputAction action) ? action : null;
-    }
-
-    private string ResolveActionName()
-    {
-        InputAction action = ResolveAction();
-        if (action != null && action.actionMap != null)
-        {
-            return string.Concat(action.actionMap.name, "/", action.name);
-        }
-
-        return string.IsNullOrWhiteSpace(actionName) ? null : actionName;
-    }
-
-    private string NormalizeCompositePartName()
-    {
-        return string.IsNullOrWhiteSpace(compositePartName) ? null : compositePartName;
-    }
-
-    private string GetDisplayNameForOverridePath(string overridePath)
-    {
-        if (string.Equals(overridePath, NullBinding, StringComparison.Ordinal))
-        {
-            return "<cleared>";
-        }
-
-        string displayName = UXInput.Glyph.GetDisplayName(overridePath);
-        return string.IsNullOrEmpty(displayName) ? overridePath : displayName;
-    }
-
-    private bool IsTargetChange(RebindChange change)
-    {
-        if (!change.IsValid || change.Action == null)
-        {
-            return false;
-        }
-
-        InputAction targetAction = ResolveAction();
-        if (targetAction == null || change.Action.id != targetAction.id)
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private bool ContainsTargetChange(IReadOnlyList<RebindChange> changes)
-    {
-        if (changes == null)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < changes.Count; i++)
-        {
-            if (IsTargetChange(changes[i]))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        if (button == null) return;
+        if (add) button.onClick.AddListener(handler);
+        else button.onClick.RemoveListener(handler);
     }
 }
 #endif

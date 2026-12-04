@@ -3,7 +3,7 @@
   "displayName": "Aliciza X Input",
   "category": "Aliciza X",
   "description": "Aliciza X Input Extension",
-  "version": "4.0.4",
+  "version": "4.0.5",
   "unity": "2022.3",
   "keywords": [
     "Aliciza X",
@@ -19,7 +19,5 @@
   "author": {
     "name": "Yuliuren",
     "email": "yuliuren00@gmail.com"
-  },
-  "dependencies": {
   }
 }

@@ -108,7 +108,12 @@ namespace AlicizaX.Input.Tests
                 Assert.That(UXInput.Watch, Is.SameAs(watch));
                 Assert.That(trigger.IsRegistered, Is.True);
                 int refreshes = glyph.RefreshCount;
-                UXInput.Rebind.ResetAllBindings(save: false);
+                UXInput.Rebind.Prepare(
+                    new InputBindingRef(asset.FindAction("Gameplay/Jump"), 0),
+                    "<Keyboard>/tab",
+                    RebindConflictPolicy.Allow);
+                Assert.That(glyph.RefreshCount, Is.EqualTo(refreshes), "pending changes do not refresh glyphs");
+                UXInput.Rebind.ApplyPrepared(save: false);
                 Assert.That(glyph.RefreshCount, Is.EqualTo(refreshes + 1));
                 Assert.That(trigger.Registration.Action, Is.SameAs(asset.FindAction("Gameplay/Jump")));
                 yield return null;

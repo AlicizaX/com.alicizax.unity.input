@@ -248,8 +248,8 @@ namespace AlicizaX.Input.Tests
             Assert.That(up.IsPressed(), Is.True);
 
             int upIndex = InputBindingResolver.FindCompositePartBindingIndex(move, "Up");
-            UXInput.Rebind.PrepareRebind(move, upIndex, "<Keyboard>/i");
-            UXInput.Rebind.ConfirmApply(false, false);
+            UXInput.Rebind.Prepare(new InputBindingRef(move, upIndex), "<Keyboard>/i", RebindConflictPolicy.Allow);
+            UXInput.Rebind.ApplyPrepared(save: false);
             SetKeys(Key.W);
             Assert.That(up.IsPressed(), Is.False, "the cached controls must be rebuilt after an override");
             SetKeys(Key.I);

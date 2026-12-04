@@ -82,8 +82,8 @@ namespace AlicizaX.Input.Tests
                 string before = text.text;
                 Assert.That(before, Is.Not.Empty);
 
-                UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/enter");
-                UXInput.Rebind.ConfirmApply(false, false);
+                UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/enter", RebindConflictPolicy.Allow);
+                UXInput.Rebind.ApplyPrepared(save: false);
 
                 Assert.That(text.text, Is.Not.EqualTo(before),
                     "an empty template must stay empty; the rendered token must not become the next template");

@@ -286,21 +286,21 @@ namespace AlicizaX.Input.Tests
             var jump = Action("Jump");
             yield return InputAllocationCapture.Measure("rebind-first-start-cancel", () =>
             {
-                UXInput.Rebind.Begin(jump);
+                UXInput.Rebind.Begin(jump, RebindRequest.KeyboardMouse);
                 UXInput.Rebind.Cancel();
             });
             yield return InputAllocationCapture.Measure("rebind-20-start-cancel", () =>
             {
                 for (int i = 0; i < 20; i++)
                 {
-                    UXInput.Rebind.Begin(jump);
+                    UXInput.Rebind.Begin(jump, RebindRequest.KeyboardMouse);
                     UXInput.Rebind.Cancel();
                 }
             });
-            yield return InputAllocationCapture.Measure("rebind-prepare-confirm-save", () =>
+            yield return InputAllocationCapture.Measure("rebind-prepare-apply-save", () =>
             {
-                UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/enter");
-                UXInput.Rebind.ConfirmApply();
+                UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/enter", RebindRequest.KeyboardMouse);
+                UXInput.Rebind.ApplyPrepared();
             });
             Assert.That(jump.bindings[0].effectivePath, Is.EqualTo("<Keyboard>/enter"));
             yield return InputAllocationCapture.Measure("input-session-shutdown", UXInput.Shutdown);

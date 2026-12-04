@@ -15,6 +15,6 @@
     "autoReferenced": false,
     "defineConstraints": ["INPUTSYSTEM_SUPPORT"],
     "versionDefines": [
-        { "name": "com.unity.inputsystem", "expression": "1.0.0", "define": "INPUTSYSTEM_SUPPORT" }
+        { "name": "com.unity.inputsystem", "expression": "1.1.0", "define": "INPUTSYSTEM_SUPPORT" }
     ]
 }

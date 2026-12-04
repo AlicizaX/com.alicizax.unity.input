@@ -83,8 +83,8 @@ namespace AlicizaX.Input.Tests
             Assert.That(File.Exists(BindingFilePath), Is.False);
             Assert.That(File.Exists(BindingFilePath + ".corrupt"), Is.True, "the broken file is kept for diagnosis");
 
-            UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/f");
-            UXInput.Rebind.ConfirmApply(false, true);
+            UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/f", RebindConflictPolicy.Allow);
+            UXInput.Rebind.ApplyPrepared(save: true);
             Assert.That(File.ReadAllText(BindingFilePath), Does.Contain("<Keyboard>/f"));
             Assert.That(File.Exists(BindingFilePath + ".tmp"), Is.False, "saves go through a temp file that is moved into place");
         }
@@ -97,9 +97,9 @@ namespace AlicizaX.Input.Tests
             UXInput.Shutdown();
             jump.ApplyBindingOverride("<Keyboard>/tab");
             UXInput.Initialize(Asset, null, BindingFilePath);
-            UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/f");
-            UXInput.Rebind.ConfirmApply(false, false);
-            Assert.That(UXInput.Rebind.Begin(jump), Is.True);
+            UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/f", RebindConflictPolicy.Allow);
+            UXInput.Rebind.ApplyPrepared(save: false);
+            Assert.That(UXInput.Rebind.Begin(jump, RebindRequest.KeyboardMouse), Is.True);
             var rebind = UXInput.Rebind;
             UXInput.Shutdown();
             Assert.That(rebind.IsRebinding, Is.False);
@@ -115,11 +115,11 @@ namespace AlicizaX.Input.Tests
         public void SavedBindingsLoadBeforeActionsAreEnabledAndTemporaryChangesAreDiscarded()
         {
             var jump = Action("Jump");
-            UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/tab");
-            UXInput.Rebind.ConfirmApply(false, true);
+            UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/tab", RebindConflictPolicy.Allow);
+            UXInput.Rebind.ApplyPrepared(save: true);
             string saved = File.ReadAllText(BindingFilePath);
-            UXInput.Rebind.PrepareRebind(jump, 0, "<Keyboard>/f");
-            UXInput.Rebind.ConfirmApply(false, false);
+            UXInput.Rebind.Prepare(new InputBindingRef(jump, 0), "<Keyboard>/f", RebindConflictPolicy.Allow);
+            UXInput.Rebind.ApplyPrepared(save: false);
             UXInput.Shutdown();
             Assert.That(jump.bindings[0].overridePath, Is.Null.Or.Empty);
             string enabledPath = null;

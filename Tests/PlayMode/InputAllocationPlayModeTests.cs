@@ -1,6 +1,7 @@
 #if INPUTSYSTEM_SUPPORT && UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using AlicizaX.UI.Runtime;
 using NUnit.Framework;
@@ -230,34 +231,39 @@ namespace AlicizaX.Input.Tests
         }
 
         [UnityTest]
-        public IEnumerator RebindRequestAndDisplayStringAllocateZeroBytes()
+        public IEnumerator RebindQueriesAllocateZeroBytes()
         {
-            AddKeyboard();
             InputAction jump = Action("Jump");
-            UXInput.Rebind.GetDisplayString(jump);
+            InputAction submit = Action("Submit");
+            var jumpKey = new InputBindingRef(jump, 0);
+            var submitKey = new InputBindingRef(submit, 0);
+            var conflicts = new List<InputBindingRef>(4);
+            UXInput.Rebind.Prepare(submitKey, "<Keyboard>/tab", RebindConflictPolicy.Allow);
 
-            try
+            void Loop()
             {
-                long bytes = 0;
-                yield return InputAllocationCapture.Measure(
-                    "rebind-cached-queries",
-                    () =>
-                    {
-                        for (int i = 0; i < 2000; i++)
-                        {
-                            RebindRequest request = RebindRequest.ForTarget(RebindTarget.Gamepad);
-                            _ = UXInput.Rebind.GetDisplayString(jump, request);
-                            _ = UXInput.Rebind.GetDisplayString(jump);
-                        }
-                    },
-                    (measuredBytes, _) => bytes = measuredBytes);
+                for (int i = 0; i < 2000; i++)
+                {
+                    UXInput.Rebind.TryResolve(jump, RebindRequest.KeyboardMouse, out InputBindingRef resolved);
+                    UXInput.Rebind.TryResolve(jump, RebindRequest.For(RebindTarget.Gamepad), out _);
+                    _ = UXInput.Rebind.GetPath(resolved);
+                    _ = UXInput.Rebind.GetPath(submitKey);
+                    _ = UXInput.Rebind.IsPending(submitKey);
+                    _ = UXInput.Rebind.IsModified(jumpKey);
+                    _ = UXInput.Rebind.HasConflict(jumpKey, "<Keyboard>/tab", RebindConflictScope.Asset);
+                    _ = UXInput.Rebind.FindConflicts(jumpKey, "<Keyboard>/tab", RebindConflictScope.ActionMap, conflicts);
+                    UXInput.Rebind.Prepare(jumpKey, "<Keyboard>/q", RebindConflictPolicy.Swap);
+                    UXInput.Rebind.Prepare(jumpKey, "<Keyboard>/x", RebindConflictPolicy.Swap);
+                }
+            }
 
-                Assert.That(bytes, Is.Zero, "request factories and cached display strings must not allocate");
-            }
-            finally
-            {
-                UXInput.Shutdown();
-            }
+            Loop();
+
+            long bytes = 0;
+            yield return InputAllocationCapture.Measure("rebind-queries", Loop, (measuredBytes, _) => bytes = measuredBytes);
+
+            Assert.That(bytes, Is.Zero, "rebind queries and conflict-free staging must not allocate");
+            Assert.That(conflicts, Is.EqualTo(new[] { submitKey }), "the pending path is visible to conflict queries");
         }
 
         [UnityTest]
@@ -348,28 +354,28 @@ namespace AlicizaX.Input.Tests
             Assert.That(steadyDisplayBytes, Is.Zero);
 
             InputAction jump = Action("Jump");
-            long firstRebindDisplayBytes = -1;
+            long firstBindingDisplayBytes = -1;
             yield return InputAllocationCapture.Measure(
-                "rebind-first-display",
-                () => UXInput.Rebind.GetDisplayString(jump),
-                (measuredBytes, _) => firstRebindDisplayBytes = measuredBytes);
+                "glyph-first-binding-display",
+                () => UXInput.Glyph.GetDisplayName(jump),
+                (measuredBytes, _) => firstBindingDisplayBytes = measuredBytes);
 
-            TestContext.WriteLine("FIRST_USE,rebind-display," + firstRebindDisplayBytes);
-            Assert.That(firstRebindDisplayBytes, Is.GreaterThanOrEqualTo(0L));
-            Assert.That(firstRebindDisplayBytes, Is.LessThanOrEqualTo(16384L), "the first binding display string is a bounded one-time cost");
+            TestContext.WriteLine("FIRST_USE,glyph-binding-display," + firstBindingDisplayBytes);
+            Assert.That(firstBindingDisplayBytes, Is.GreaterThanOrEqualTo(0L));
+            Assert.That(firstBindingDisplayBytes, Is.LessThanOrEqualTo(16384L), "the first binding display string is a bounded one-time cost");
 
-            long steadyRebindDisplayBytes = -1;
+            long steadyBindingDisplayBytes = -1;
             yield return InputAllocationCapture.Measure(
-                "rebind-steady-display",
+                "glyph-steady-binding-display",
                 () =>
                 {
                     for (int i = 0; i < 2000; i++)
                     {
-                        UXInput.Rebind.GetDisplayString(jump);
+                        UXInput.Glyph.GetDisplayName(jump);
                     }
                 },
-                (measuredBytes, _) => steadyRebindDisplayBytes = measuredBytes);
-            Assert.That(steadyRebindDisplayBytes, Is.Zero);
+                (measuredBytes, _) => steadyBindingDisplayBytes = measuredBytes);
+            Assert.That(steadyBindingDisplayBytes, Is.Zero);
         }
 
         [UnityTest]

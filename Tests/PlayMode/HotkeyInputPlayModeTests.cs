@@ -150,8 +150,8 @@ namespace AlicizaX.Input.Tests
             Tap(Key.Escape);
             Assert.That(_trigger.Count, Is.EqualTo(1));
 
-            UXInput.Rebind.PrepareRebind(_reference.action, 0, "<Keyboard>/space");
-            Assert.That(UXInput.Rebind.ConfirmApply(false, false), Is.True);
+            UXInput.Rebind.Prepare(new InputBindingRef(_reference.action, 0), "<Keyboard>/space", RebindConflictPolicy.Allow);
+            Assert.That(UXInput.Rebind.ApplyPrepared(save: false), Is.True);
             Tap(Key.Escape);
             Assert.That(_trigger.Count, Is.EqualTo(1));
             Tap(Key.Space);
