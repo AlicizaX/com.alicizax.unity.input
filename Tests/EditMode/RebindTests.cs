@@ -83,12 +83,14 @@ namespace AlicizaX.Input.Tests
         public void PresetsTargetTheirOwnDevices()
         {
             RebindRequest keys = RebindRequest.KeyboardMouse;
-            Assert.That(keys.BindingGroup, Is.EqualTo("KeyboardMouse"));
+            Assert.That(keys.Target, Is.EqualTo(RebindTarget.KeyboardMouse));
+            Assert.That(keys.BindingGroup, Is.Null, "binding groups are resolved automatically");
             Assert.That(keys.ControlPaths, Is.EqualTo(new[] { "<Keyboard>", "<Mouse>" }));
             Assert.That(keys.CancelPath, Is.EqualTo("<Keyboard>/escape"));
 
             RebindRequest pad = RebindRequest.Gamepad;
-            Assert.That(pad.BindingGroup, Is.EqualTo("Gamepad"));
+            Assert.That(pad.Target, Is.EqualTo(RebindTarget.Gamepad));
+            Assert.That(pad.BindingGroup, Is.Null);
             Assert.That(pad.ControlPaths, Is.EqualTo(new[] { "<Gamepad>" }));
             Assert.That(pad.CancelPath, Is.EqualTo("<Gamepad>/start"), "a gamepad-only player must be able to cancel");
 
@@ -102,8 +104,8 @@ namespace AlicizaX.Input.Tests
                 Assert.That(preset.ConflictScope, Is.EqualTo(RebindConflictScope.ActionMap));
             }
 
-            Assert.That(RebindRequest.For(RebindTarget.Gamepad).BindingGroup, Is.EqualTo("Gamepad"));
-            Assert.That(RebindRequest.For(RebindTarget.KeyboardMouse).BindingGroup, Is.EqualTo("KeyboardMouse"));
+            Assert.That(RebindRequest.For(RebindTarget.Gamepad).Target, Is.EqualTo(RebindTarget.Gamepad));
+            Assert.That(RebindRequest.For(RebindTarget.KeyboardMouse).Target, Is.EqualTo(RebindTarget.KeyboardMouse));
         }
 
         [Test]
@@ -128,12 +130,14 @@ namespace AlicizaX.Input.Tests
             Assert.That(custom.WaitDelay, Is.Zero);
             Assert.That(custom.CancelPath, Is.Null);
             Assert.That(custom.BindingGroup, Is.EqualTo("Keys"));
+            Assert.That(custom.Target, Is.EqualTo(RebindTarget.KeyboardMouse));
             Assert.That(custom.ControlPaths, Is.EqualTo(new[] { "<Keyboard>" }));
             Assert.That(custom.ExcludedControls, Is.EqualTo(new[] { "<Keyboard>/tab" }));
             Assert.That(custom.ConflictPolicy, Is.EqualTo(RebindConflictPolicy.Reject));
             Assert.That(custom.ConflictScope, Is.EqualTo(RebindConflictScope.Asset));
 
             Assert.That(preset.CompositePartName, Is.Null);
+            Assert.That(preset.BindingGroup, Is.Null);
             Assert.That(preset.Slot, Is.Zero);
             Assert.That(preset.CancelPath, Is.EqualTo("<Keyboard>/escape"));
             Assert.That(preset.ControlPaths, Is.EqualTo(new[] { "<Keyboard>", "<Mouse>" }));
@@ -180,6 +184,8 @@ namespace AlicizaX.Input.Tests
             Assert.That(Resolve(_grouped, RebindRequest.KeyboardMouse), Is.EqualTo(0));
             Assert.That(Resolve(_grouped, RebindRequest.Gamepad), Is.EqualTo(1));
             Assert.That(Resolve(_grouped, RebindRequest.Gamepad.WithBindingGroup("Xbox")), Is.EqualTo(1));
+            Assert.That(Resolve(_grouped, RebindRequest.Gamepad.WithBindingGroup(string.Empty)), Is.EqualTo(1), "an empty group selects by device path");
+            Assert.That(Resolve(_grouped, RebindRequest.Gamepad.WithBindingGroup("Other").WithBindingGroup(null)), Is.EqualTo(1), "null restores the automatic group");
             Assert.That(
                 Resolve(_grouped, RebindRequest.KeyboardMouse.WithBindingGroup("Other")),
                 Is.EqualTo(-1),

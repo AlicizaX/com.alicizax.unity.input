@@ -4,26 +4,24 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Utilities;
 
 namespace AlicizaX.Input
 {
     /// <summary>
-    /// 输入图标查询工具，负责根据当前输入 Profile、动作绑定或控制路径解析 UI 图标、TMP Sprite 标签和显示文本。
+    /// 输入图标查询：给定动作和 Profile，选出该 Profile 所属设备类型的绑定（与 <see cref="RebindRequest"/> 同一归属规则），
+    /// 再解析它在该 Profile 下的图标、TMP 标签和显示文本。Profile 由调用方决定：跟随当前设备用 <see cref="InputWatch.CurrentInputProfile"/>，
+    /// 按设备类型分栏的界面用 <see cref="InputWatch.GetLatest"/>。
     /// 所有查询结果都按 Profile/绑定版本缓存，稳定运行时不再分配。
     /// </summary>
     public sealed class InputGlyph
     {
-        private readonly InputWatch _watch;
         private readonly InputBindingVersion _bindingVersion;
         private readonly InputBindingDisplayCache _displayCache;
 
-        internal InputGlyph(
-            InputGlyphDatabase database,
-            InputWatch watch,
-            InputBindingVersion bindingVersion)
+        internal InputGlyph(InputGlyphDatabase database, InputBindingVersion bindingVersion)
         {
             _database = database;
-            _watch = watch;
             _bindingVersion = bindingVersion;
             _displayCache = new InputBindingDisplayCache(bindingVersion);
         }
@@ -42,6 +40,9 @@ namespace AlicizaX.Input
         private InputGlyphDatabase _database;
         private int _cacheVersion = -1;
 
+        /// <summary>图标数据库的占位图，供没有明确图标时显示；没有数据库时为 null。</summary>
+        public Sprite Placeholder => _database != null ? _database.Placeholder : null;
+
         /// <summary>
         /// 设置当前全局使用的输入图标数据库，并清空图标查询缓存。
         /// </summary>
@@ -58,158 +59,93 @@ namespace AlicizaX.Input
         }
 
         /// <summary>
-        /// 获取指定输入动作在当前输入 Profile 下最匹配绑定的有效控制路径。
+        /// 选出动作上属于 <paramref name="profile"/> 设备类型的主绑定（组合绑定指定 <paramref name="compositePartName"/>），
+        /// 解析它在该 Profile 下的图标。动作为空、或没有属于该设备的绑定时返回 default（<see cref="InputGlyphInfo.BindingIndex"/> 为 -1）。
         /// </summary>
-        public string GetBindingControlPath(InputAction action, string compositePartName = null)
+        public InputGlyphInfo Resolve(InputAction action, string compositePartName, InputWatch.InputProfile profile)
         {
-            if (!TryGetBinding(action, compositePartName, out _, out InputBinding binding))
+            if (action == null)
+            {
+                return default;
+            }
+
+            int bindingIndex = FindBindingIndex(action, compositePartName, InputProfileCatalog.GetInputType(profile));
+            ReadOnlyArray<InputBinding> bindings = action.bindings;
+            // 绑定被绕过 InputRebind 直接增删时缓存的下标可能越界。
+            if ((uint)bindingIndex >= (uint)bindings.Count)
+            {
+                return default;
+            }
+
+            string controlPath = bindings[bindingIndex].effectivePath ?? string.Empty;
+            string displayName = _displayCache.Get(action, bindingIndex);
+            if (string.IsNullOrEmpty(displayName))
+            {
+                displayName = GetDisplayName(controlPath);
+            }
+
+            LookupGlyph(controlPath, profile, out Sprite sprite, out string spriteTag);
+            return new InputGlyphInfo(bindingIndex, controlPath, sprite, spriteTag, displayName);
+        }
+
+        /// <summary>
+        /// 解析一条控制路径在 <paramref name="profile"/> 下的图标，例如显示固定按键提示或重绑定监听中的候选控件。
+        /// </summary>
+        public InputGlyphInfo Resolve(string controlPath, InputWatch.InputProfile profile)
+        {
+            if (string.IsNullOrWhiteSpace(controlPath))
+            {
+                return default;
+            }
+
+            LookupGlyph(controlPath, profile, out Sprite sprite, out string spriteTag);
+            return new InputGlyphInfo(-1, controlPath, sprite, spriteTag, GetDisplayName(controlPath));
+        }
+
+        /// <summary>
+        /// 将 Unity Input System 控制路径转换为图标数据库使用的图标键。
+        /// </summary>
+        internal string GetGlyphKeyFromControlPath(string controlPath)
+        {
+            if (string.IsNullOrWhiteSpace(controlPath))
             {
                 return string.Empty;
             }
 
-            return binding.effectivePath;
-        }
-
-        /// <summary>
-        /// 获取指定输入动作引用在当前输入 Profile 下最匹配绑定的有效控制路径。
-        /// </summary>
-        public string GetBindingControlPath(InputActionReference actionReference, string compositePartName = null)
-        {
-            return GetBindingControlPath(actionReference != null ? actionReference.action : null, compositePartName);
-        }
-
-        /// <summary>
-        /// 根据输入动作在当前输入 Profile 下的匹配绑定，尝试获取 TMP Sprite 标签。
-        /// </summary>
-        public bool TryGetTag(
-            InputAction action,
-            string compositePartName,
-            out string tag,
-            out string displayFallback)
-        {
-            return TryGetTag(GetBindingControlPath(action, compositePartName), out tag, out displayFallback);
-        }
-
-        /// <summary>
-        /// 根据输入动作引用在当前输入 Profile 下的匹配绑定，尝试获取 TMP Sprite 标签。
-        /// </summary>
-        public bool TryGetTag(
-            InputActionReference actionReference,
-            string compositePartName,
-            out string tag,
-            out string displayFallback)
-        {
-            return TryGetTag(
-                actionReference != null ? actionReference.action : null,
-                compositePartName,
-                out tag,
-                out displayFallback);
-        }
-
-        /// <summary>
-        /// 根据输入动作在当前输入 Profile 下的匹配绑定，尝试获取 UI Sprite 图标。
-        /// </summary>
-        public bool TryGetSprite(
-            InputAction action,
-            string compositePartName,
-            out Sprite sprite)
-        {
-            return TryGetSprite(GetBindingControlPath(action, compositePartName), out sprite);
-        }
-
-        /// <summary>
-        /// 根据输入动作引用在当前输入 Profile 下的匹配绑定，尝试获取 UI Sprite 图标。
-        /// </summary>
-        public bool TryGetSprite(
-            InputActionReference actionReference,
-            string compositePartName,
-            out Sprite sprite)
-        {
-            return TryGetSprite(
-                actionReference != null ? actionReference.action : null,
-                compositePartName,
-                out sprite);
-        }
-
-        /// <summary>
-        /// 根据控制路径和当前输入 Profile，尝试获取 TMP Sprite 标签。
-        /// 找不到明确图标时返回 false 并给出可回退显示的文本；不会用占位图冒充实测命中。
-        /// </summary>
-        public bool TryGetTag(
-            string controlPath,
-            out string tag,
-            out string displayFallback)
-        {
-            tag = null;
-            if (_database != null
-                && _database.TryGetGlyph(_watch.CurrentProfileId, GetGlyphKeyFromControlPath(controlPath), out _, out string spriteName)
-                && !string.IsNullOrEmpty(spriteName))
+            if (GlyphKeyCache.TryGetValue(controlPath, out string cachedGlyphKey))
             {
-                tag = GetSpriteTag(spriteName);
-                displayFallback = string.Empty;
-                return true;
+                return cachedGlyphKey;
             }
 
-            displayFallback = GetDisplayName(controlPath);
-            return false;
+            string glyphKey = InputGlyphPathUtility.GetGlyphKeyFromControlPath(controlPath);
+            GlyphKeyCache[controlPath] = glyphKey;
+            return glyphKey;
         }
 
-        /// <summary>
-        /// 根据控制路径和当前输入 Profile，尝试获取 UI Sprite 图标。
-        /// 找不到明确图标时回退到数据库占位图。
-        /// </summary>
-        public bool TryGetSprite(string controlPath, out Sprite sprite)
-        {
-            return TryGetSprite(controlPath, usePlaceholder: true, out sprite);
-        }
-
-        public bool TryGetSprite(string controlPath, bool usePlaceholder, out Sprite sprite)
+        private void LookupGlyph(string controlPath, InputWatch.InputProfile profile, out Sprite sprite, out string spriteTag)
         {
             sprite = null;
-
+            spriteTag = null;
             if (_database == null)
             {
-                return false;
+                return;
             }
 
             string glyphKey = GetGlyphKeyFromControlPath(controlPath);
-            if (string.IsNullOrEmpty(glyphKey))
+            if (glyphKey.Length == 0
+                || !_database.TryGetGlyph(profile, glyphKey, out sprite, out string spriteName)
+                || string.IsNullOrEmpty(spriteName))
             {
-                return false;
+                return;
             }
 
-            if (_database.TryGetSprite(_watch.CurrentProfileId, glyphKey, out sprite))
-            {
-                return true;
-            }
-
-            sprite = usePlaceholder ? _database.Placeholder : null;
-            return sprite != null;
-        }
-
-        /// <summary>
-        /// 获取输入动作在当前输入 Profile 下最匹配绑定的显示文本。
-        /// </summary>
-        public string GetDisplayName(InputAction action, string compositePartName = null)
-        {
-            if (!TryGetBinding(action, compositePartName, out int bindingIndex, out InputBinding binding))
-            {
-                return string.Empty;
-            }
-
-            string display = _displayCache.Get(action, bindingIndex);
-            if (!string.IsNullOrEmpty(display))
-            {
-                return display;
-            }
-
-            return GetDisplayName(binding.effectivePath);
+            spriteTag = GetSpriteTag(spriteName);
         }
 
         /// <summary>
         /// 将 Unity Input System 控制路径转换为人类可读的显示文本。
         /// </summary>
-        public string GetDisplayName(string controlPath)
+        private string GetDisplayName(string controlPath)
         {
             if (string.IsNullOrWhiteSpace(controlPath))
             {
@@ -235,61 +171,7 @@ namespace AlicizaX.Input
             return fallback;
         }
 
-        /// <summary>
-        /// 在输入动作上查找当前输入 Profile 下最匹配的绑定。
-        /// </summary>
-        public bool TryGetBinding(
-            InputAction action,
-            string compositePartName,
-            out InputBinding binding)
-        {
-            return TryGetBinding(action, compositePartName, out _, out binding);
-        }
-
-        /// <summary>
-        /// 将 Unity Input System 控制路径转换为图标数据库使用的图标键。
-        /// </summary>
-        public string GetGlyphKeyFromControlPath(string controlPath)
-        {
-            if (string.IsNullOrWhiteSpace(controlPath))
-            {
-                return string.Empty;
-            }
-
-            if (GlyphKeyCache.TryGetValue(controlPath, out string cachedGlyphKey))
-            {
-                return cachedGlyphKey;
-            }
-
-            string glyphKey = InputGlyphPathUtility.GetGlyphKeyFromControlPath(controlPath);
-            GlyphKeyCache[controlPath] = glyphKey;
-            return glyphKey;
-        }
-
-        private bool TryGetBinding(
-            InputAction action,
-            string compositePartName,
-            out int bindingIndex,
-            out InputBinding binding)
-        {
-            bindingIndex = -1;
-            binding = default;
-            if (action == null)
-            {
-                return false;
-            }
-
-            bindingIndex = FindBindingIndex(action, compositePartName);
-            if (bindingIndex < 0)
-            {
-                return false;
-            }
-
-            binding = action.bindings[bindingIndex];
-            return true;
-        }
-
-        private int FindBindingIndex(InputAction action, string compositePartName)
+        private int FindBindingIndex(InputAction action, string compositePartName, InputWatch.InputType inputType)
         {
             int version = _bindingVersion.Value;
             if (_cacheVersion != version)
@@ -298,31 +180,15 @@ namespace AlicizaX.Input
                 _cacheVersion = version;
             }
 
-            InputWatch.InputProfile profile = _watch.CurrentInputProfile;
-            var key = new BindingKey(action, compositePartName, profile);
+            var key = new BindingKey(action, compositePartName, inputType);
             if (BindingIndexCache.TryGetValue(key, out int cachedIndex))
             {
                 return cachedIndex;
             }
 
-            int index = InputBindingResolver.SelectForDisplay(
-                action,
-                compositePartName,
-                profile,
-                GetBindingGroupHints(profile));
+            int index = InputBindingResolver.Select(action, compositePartName, InputBindingSet.For(inputType), 0);
             BindingIndexCache[key] = index;
             return index;
-        }
-
-        private string[] GetBindingGroupHints(InputWatch.InputProfile profile)
-        {
-            if (_database != null
-                && _database.TryGetBindingGroupHints(InputProfileCatalog.GetId(profile), out string[] databaseHints))
-            {
-                return databaseHints;
-            }
-
-            return InputProfileCatalog.TryGet(profile, out InputProfileInfo info) ? info.BindingGroupHints : null;
         }
 
         private void ClearCaches()
@@ -395,27 +261,27 @@ namespace AlicizaX.Input
         {
             private readonly InputAction _action;
             private readonly string _compositePartName;
-            private readonly InputWatch.InputProfile _profile;
+            private readonly InputWatch.InputType _inputType;
             private readonly int _hash;
 
-            internal BindingKey(InputAction action, string compositePartName, InputWatch.InputProfile profile)
+            internal BindingKey(InputAction action, string compositePartName, InputWatch.InputType inputType)
             {
                 _action = action;
                 _compositePartName = compositePartName ?? string.Empty;
-                _profile = profile;
+                _inputType = inputType;
                 unchecked
                 {
                     int partHash = _compositePartName.Length == 0
                         ? 0
                         : StringComparer.OrdinalIgnoreCase.GetHashCode(_compositePartName);
-                    _hash = (RuntimeHelpers.GetHashCode(action) * 397) ^ partHash ^ ((int)profile << 16);
+                    _hash = (RuntimeHelpers.GetHashCode(action) * 397) ^ partHash ^ ((int)inputType << 16);
                 }
             }
 
             public bool Equals(BindingKey other)
             {
                 return ReferenceEquals(_action, other._action)
-                       && _profile == other._profile
+                       && _inputType == other._inputType
                        && string.Equals(_compositePartName, other._compositePartName, StringComparison.OrdinalIgnoreCase);
             }
 

@@ -10,7 +10,6 @@ namespace AlicizaX.Input.Tests
     {
         public string Id;
         public string[] Fallbacks = Array.Empty<string>();
-        public string[] Hints = Array.Empty<string>();
         public GlyphEntrySpec[] Entries = Array.Empty<GlyphEntrySpec>();
     }
 
@@ -54,7 +53,6 @@ namespace AlicizaX.Input.Tests
                 SerializedProperty profileProperty = profilesProperty.GetArrayElementAtIndex(i);
                 profileProperty.FindPropertyRelative("id").stringValue = profiles[i].Id;
                 SetStringArray(profileProperty.FindPropertyRelative("fallbackProfileIds"), profiles[i].Fallbacks);
-                SetStringArray(profileProperty.FindPropertyRelative("bindingGroupHints"), profiles[i].Hints);
 
                 SerializedProperty entries = profileProperty.FindPropertyRelative("entries");
                 entries.arraySize = profiles[i].Entries.Length;

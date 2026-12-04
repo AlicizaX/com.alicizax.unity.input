@@ -39,7 +39,7 @@ namespace AlicizaX.Input
             Watch = new InputWatch();
             Reader = new InputReader(actions, _bindingVersion);
             Rebind = new InputRebind(Reader, _bindingVersion, bindingFilePath);
-            Glyph = new InputGlyph(glyphDatabase, Watch, _bindingVersion);
+            Glyph = new InputGlyph(glyphDatabase, _bindingVersion);
             Haptics = new InputHaptics();
             Navigation = new InputNavigation(Watch);
             Hotkey = new InputHotkey(Reader);

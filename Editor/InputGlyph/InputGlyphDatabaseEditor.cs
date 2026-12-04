@@ -93,7 +93,6 @@ namespace AlicizaX.Input
         private const string PlaceholderSpritePropertyName = "placeholderSprite";
         private const string ProfileIdPropertyName = "id";
         private const string FallbackProfileIdsPropertyName = "fallbackProfileIds";
-        private const string BindingGroupHintsPropertyName = "bindingGroupHints";
         private const string EntriesPropertyName = "entries";
         private const string ControlPathsPropertyName = "controlPaths";
         private const string SpritePropertyName = "sprite";
@@ -1066,7 +1065,6 @@ namespace AlicizaX.Input
 
                     SetString(profile.FindPropertyRelative(ProfileIdPropertyName), view.Id);
                     SetStringArray(profile.FindPropertyRelative(FallbackProfileIdsPropertyName), view.FallbackIds);
-                    SetStringArray(profile.FindPropertyRelative(BindingGroupHintsPropertyName), view.BindingGroupHints);
                     continue;
                 }
 
@@ -1074,9 +1072,6 @@ namespace AlicizaX.Input
                 changed |= SetStringArrayIfEmpty(
                     profile.FindPropertyRelative(FallbackProfileIdsPropertyName),
                     view.FallbackIds);
-                changed |= SetStringArrayIfEmpty(
-                    profile.FindPropertyRelative(BindingGroupHintsPropertyName),
-                    view.BindingGroupHints);
             }
 
             if (changed)

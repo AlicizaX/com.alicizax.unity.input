@@ -120,7 +120,7 @@ namespace AlicizaX.Input.Tests
         }
 
         [Test]
-        public void ExistingProfileHintsAreNotOverwritten()
+        public void ExistingProfileFallbacksAreNotOverwritten()
         {
             InputGlyphDatabase database = ScriptableObject.CreateInstance<InputGlyphDatabase>();
             try
@@ -129,20 +129,20 @@ namespace AlicizaX.Input.Tests
                 SerializedProperty profiles = serialized.FindProperty("profiles");
                 profiles.arraySize = 1;
                 SerializedProperty profile = profiles.GetArrayElementAtIndex(0);
-                profile.FindPropertyRelative("id").stringValue = "Xbox";
+                profile.FindPropertyRelative("id").stringValue = "SteamDeck";
 
-                SerializedProperty hints = profile.FindPropertyRelative("bindingGroupHints");
-                hints.arraySize = 1;
-                hints.GetArrayElementAtIndex(0).stringValue = "custom-hint";
+                SerializedProperty fallbacks = profile.FindPropertyRelative("fallbackProfileIds");
+                fallbacks.arraySize = 1;
+                fallbacks.GetArrayElementAtIndex(0).stringValue = "PlayStation";
                 serialized.ApplyModifiedPropertiesWithoutUndo();
 
                 InputGlyphDatabaseWindow.SyncFixedProfiles(database);
 
                 var after = new SerializedObject(database);
-                SerializedProperty xbox = FindProfile(after.FindProperty("profiles"), "Xbox");
-                SerializedProperty afterHints = xbox.FindPropertyRelative("bindingGroupHints");
-                Assert.That(afterHints.arraySize, Is.EqualTo(1));
-                Assert.That(afterHints.GetArrayElementAtIndex(0).stringValue, Is.EqualTo("custom-hint"));
+                SerializedProperty steamDeck = FindProfile(after.FindProperty("profiles"), "SteamDeck");
+                SerializedProperty afterFallbacks = steamDeck.FindPropertyRelative("fallbackProfileIds");
+                Assert.That(afterFallbacks.arraySize, Is.EqualTo(1));
+                Assert.That(afterFallbacks.GetArrayElementAtIndex(0).stringValue, Is.EqualTo("PlayStation"));
             }
             finally
             {

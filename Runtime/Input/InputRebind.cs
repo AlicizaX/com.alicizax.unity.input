@@ -149,12 +149,7 @@ namespace AlicizaX.Input
         /// <summary>按请求选出动作上要修改的绑定（设备、组合部分、第几条），选择规则见 <see cref="RebindRequest"/>。</summary>
         public bool TryResolve(InputAction action, in RebindRequest request, out InputBindingRef binding)
         {
-            int index = InputBindingResolver.SelectForRebind(
-                action,
-                request.CompositePartName,
-                request.BindingGroup,
-                request.ControlPaths,
-                request.Slot);
+            int index = InputBindingResolver.Select(action, request.CompositePartName, request.BindingSet, request.Slot);
             binding = index >= 0 ? new InputBindingRef(action, index) : default;
             return index >= 0;
         }

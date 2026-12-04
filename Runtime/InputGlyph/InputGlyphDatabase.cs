@@ -13,8 +13,8 @@ namespace AlicizaX.Input
         [SerializeField] private Sprite placeholderSprite;
         [SerializeField] private Profile[] profiles = Array.Empty<Profile>();
 
-        [NonSerialized] private Dictionary<LookupKey, Entry> _entries;
-        [NonSerialized] private Dictionary<string, Profile> _profilesById;
+        // 按 InputProfile 枚举值分桶，回退链在构建时展平：查询只对图标键做一次哈希。
+        [NonSerialized] private Dictionary<string, Entry>[] _entriesByProfile;
         [NonSerialized] private bool _cacheBuilt;
 
         /// <summary>
@@ -40,14 +40,36 @@ namespace AlicizaX.Input
 #endif
 
         /// <summary>
-        /// 查询指定 Profile 和图标键的明确条目。找不到时返回 false，不回退占位图。
+        /// 查询指定 Profile 和图标键的明确条目（含回退链）。找不到时返回 false，不回退占位图。
         /// </summary>
         public bool TryGetGlyph(string profileId, string glyphKey, out Sprite sprite, out string tmpName)
         {
+            if (InputProfileCatalog.TryGet(profileId, out InputProfileInfo info))
+            {
+                return TryGetGlyph(info.Profile, glyphKey, out sprite, out tmpName);
+            }
+
             sprite = null;
             tmpName = null;
+            return false;
+        }
 
-            if (!TryGetEntry(profileId, glyphKey, out Entry entry))
+        /// <summary>
+        /// 查询指定 Profile 和图标键的 Sprite（含回退链）。找不到明确条目时返回 false。
+        /// </summary>
+        public bool TryGetSprite(string profileId, string glyphKey, out Sprite sprite)
+        {
+            return TryGetGlyph(profileId, glyphKey, out sprite, out _) && sprite != null;
+        }
+
+        internal bool TryGetGlyph(InputWatch.InputProfile profile, string glyphKey, out Sprite sprite, out string tmpName)
+        {
+            sprite = null;
+            tmpName = null;
+            BuildCacheIfNeeded();
+            int index = (int)profile;
+            Dictionary<string, Entry> entries = index >= 0 && index < _entriesByProfile.Length ? _entriesByProfile[index] : null;
+            if (entries == null || string.IsNullOrEmpty(glyphKey) || !entries.TryGetValue(glyphKey, out Entry entry))
             {
                 return false;
             }
@@ -58,78 +80,22 @@ namespace AlicizaX.Input
         }
 
         /// <summary>
-        /// 查询指定 Profile 和图标键的 Sprite。找不到明确条目时返回 false。
-        /// </summary>
-        public bool TryGetSprite(string profileId, string glyphKey, out Sprite sprite)
-        {
-            sprite = null;
-            if (!TryGetEntry(profileId, glyphKey, out Entry entry))
-            {
-                return false;
-            }
-
-            sprite = entry.Sprite;
-            return sprite != null;
-        }
-
-        /// <summary>
-        /// 查询指定 Profile 的绑定分组提示。
-        /// </summary>
-        public bool TryGetBindingGroupHints(string profileId, out string[] bindingGroupHints)
-        {
-            bindingGroupHints = null;
-            if (!TryGetProfile(profileId, out Profile profile))
-            {
-                return false;
-            }
-
-            bindingGroupHints = profile.BindingGroupHints;
-            return bindingGroupHints != null && bindingGroupHints.Length > 0;
-        }
-
-        private bool TryGetProfile(string profileId, out Profile profile)
-        {
-            BuildCacheIfNeeded();
-            profile = null;
-            return !string.IsNullOrWhiteSpace(profileId)
-                   && _profilesById.TryGetValue(profileId, out profile);
-        }
-
-        private bool TryGetEntry(string profileId, string glyphKey, out Entry entry)
-        {
-            BuildCacheIfNeeded();
-            entry = null;
-            if (string.IsNullOrWhiteSpace(profileId) || string.IsNullOrWhiteSpace(glyphKey))
-            {
-                return false;
-            }
-
-            return _entries.TryGetValue(new LookupKey(profileId, glyphKey), out entry);
-        }
-
-        /// <summary>
-        /// 构建设置时把 Profile 回退链展平为单一查找表，查询只做一次字典命中。
+        /// 构建设置时把每个 Profile 的回退链展平为该 Profile 自己的查找表，查询只做一次字典命中。
+        /// 只有 <see cref="InputProfileCatalog"/> 里的 Profile 有查找表；其他 ID 只能作为回退目标。
         /// </summary>
         private void BuildCache()
         {
-            if (_entries == null)
+            int bucketCount = InputProfileCatalog.All.Count;
+            if (_entriesByProfile == null || _entriesByProfile.Length != bucketCount)
             {
-                _entries = new Dictionary<LookupKey, Entry>(64);
+                _entriesByProfile = new Dictionary<string, Entry>[bucketCount];
             }
             else
             {
-                _entries.Clear();
+                Array.Clear(_entriesByProfile, 0, bucketCount);
             }
 
-            if (_profilesById == null)
-            {
-                _profilesById = new Dictionary<string, Profile>(InitialProfileCapacity, StringComparer.OrdinalIgnoreCase);
-            }
-            else
-            {
-                _profilesById.Clear();
-            }
-
+            var profilesById = new Dictionary<string, Profile>(InitialProfileCapacity, StringComparer.OrdinalIgnoreCase);
             int profileCount = profiles != null ? profiles.Length : 0;
             for (int i = 0; i < profileCount; i++)
             {
@@ -140,7 +106,7 @@ namespace AlicizaX.Input
                 }
 
                 profile.BuildCache();
-                _profilesById[profile.Id] = profile;
+                profilesById[profile.Id] = profile;
             }
 
             if (profileCount == 0)
@@ -167,26 +133,36 @@ namespace AlicizaX.Input
             for (int i = 0; i < profileCount; i++)
             {
                 Profile owner = profiles[i];
-                if (owner == null || string.IsNullOrWhiteSpace(owner.Id))
+                if (owner == null
+                    || string.IsNullOrWhiteSpace(owner.Id)
+                    || !InputProfileCatalog.TryGet(owner.Id, out InputProfileInfo info))
                 {
                     continue;
                 }
 
+                var entries = new Dictionary<string, Entry>(glyphKeys.Count, StringComparer.OrdinalIgnoreCase);
                 for (int keyIndex = 0; keyIndex < glyphKeys.Count; keyIndex++)
                 {
                     string glyphKey = glyphKeys[keyIndex];
-                    Entry entry = ResolveEntry(owner, glyphKey, queue, visited);
+                    Entry entry = ResolveEntry(owner, glyphKey, profilesById, queue, visited);
                     if (entry != null)
                     {
-                        _entries[new LookupKey(owner.Id, glyphKey)] = entry;
+                        entries[glyphKey] = entry;
                     }
                 }
+
+                _entriesByProfile[(int)info.Profile] = entries;
             }
 
             _cacheBuilt = true;
         }
 
-        private Entry ResolveEntry(Profile owner, string glyphKey, List<Profile> queue, List<string> visited)
+        private static Entry ResolveEntry(
+            Profile owner,
+            string glyphKey,
+            Dictionary<string, Profile> profilesById,
+            List<Profile> queue,
+            List<string> visited)
         {
             queue.Clear();
             visited.Clear();
@@ -215,7 +191,7 @@ namespace AlicizaX.Input
                         continue;
                     }
 
-                    if (_profilesById.TryGetValue(fallbackId, out Profile fallbackProfile))
+                    if (profilesById.TryGetValue(fallbackId, out Profile fallbackProfile))
                     {
                         visited.Add(fallbackId);
                         queue.Add(fallbackProfile);
@@ -252,14 +228,12 @@ namespace AlicizaX.Input
         {
             [SerializeField] private string id;
             [SerializeField] private string[] fallbackProfileIds = Array.Empty<string>();
-            [SerializeField] private string[] bindingGroupHints = Array.Empty<string>();
             [SerializeField] private Entry[] entries = Array.Empty<Entry>();
 
             [NonSerialized] private Dictionary<string, Entry> _entriesByGlyphKey;
 
             public string Id => id;
             public string[] FallbackProfileIds => fallbackProfileIds;
-            public string[] BindingGroupHints => bindingGroupHints;
 
             public void BuildCache()
             {
@@ -349,40 +323,6 @@ namespace AlicizaX.Input
                 ResolvedTMPName = !string.IsNullOrEmpty(tmpSpriteName)
                     ? tmpSpriteName
                     : (sprite != null ? sprite.name : null);
-            }
-        }
-
-        private readonly struct LookupKey : IEquatable<LookupKey>
-        {
-            private readonly string _profileId;
-            private readonly string _glyphKey;
-            private readonly int _hash;
-
-            internal LookupKey(string profileId, string glyphKey)
-            {
-                _profileId = profileId;
-                _glyphKey = glyphKey;
-                unchecked
-                {
-                    _hash = (StringComparer.OrdinalIgnoreCase.GetHashCode(profileId) * 397)
-                            ^ StringComparer.OrdinalIgnoreCase.GetHashCode(glyphKey);
-                }
-            }
-
-            public bool Equals(LookupKey other)
-            {
-                return string.Equals(_profileId, other._profileId, StringComparison.OrdinalIgnoreCase)
-                       && string.Equals(_glyphKey, other._glyphKey, StringComparison.OrdinalIgnoreCase);
-            }
-
-            public override bool Equals(object obj)
-            {
-                return obj is LookupKey other && Equals(other);
-            }
-
-            public override int GetHashCode()
-            {
-                return _hash;
             }
         }
     }

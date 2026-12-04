@@ -87,7 +87,7 @@ namespace AlicizaX.Input.Tests
 
                 Assert.That(text.text, Is.Not.EqualTo(before),
                     "an empty template must stay empty; the rendered token must not become the next template");
-                Assert.That(text.text, Is.EqualTo(UXInput.Glyph.GetDisplayName(UXInput.Glyph.GetBindingControlPath(jump))));
+                Assert.That(text.text, Is.EqualTo(UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse).DisplayName));
             }
             finally
             {

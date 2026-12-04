@@ -44,7 +44,21 @@ namespace AlicizaX.Input
         /// <summary>当前订阅的图标服务；未启用或输入层未初始化时为 null。</summary>
         protected InputGlyph Glyph => _glyph;
         protected string CurrentProfileId => _watch != null ? _watch.CurrentProfileId : null;
+
+        /// <summary>当前设备的 Profile；未接入输入层时为 Unknown。</summary>
+        protected InputWatch.InputProfile CurrentProfile =>
+            _watch != null ? _watch.CurrentInputProfile : InputWatch.InputProfile.Unknown;
+
         protected string CompositePartName => _useRuntimeAction ? _runtimeCompositePartName : compositePartName;
+
+        /// <summary>解析数据源动作在当前设备下的图标；未接入输入层或没有动作时返回 default。</summary>
+        protected InputGlyphInfo ResolveGlyph()
+        {
+            InputAction action = ResolveAction();
+            return _glyph != null && action != null
+                ? _glyph.Resolve(action, CompositePartName, CurrentProfile)
+                : default;
+        }
 
 #if UNITY_EDITOR
         protected virtual void OnValidate()

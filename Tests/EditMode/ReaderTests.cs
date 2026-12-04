@@ -20,7 +20,9 @@ namespace AlicizaX.Input.Tests
 
             Assert.That(UXInput.Reader.IsCompositePartPressed(move, "Down"), Is.True);
             Assert.That(UXInput.Reader.IsCompositePartPressed(move, "Up"), Is.False);
-            Assert.That(UXInput.Glyph.GetBindingControlPath(move, "Up"), Is.Empty);
+            InputGlyphInfo up = UXInput.Glyph.Resolve(move, "Up", InputWatch.InputProfile.KeyboardMouse);
+            Assert.That(up.BindingIndex, Is.EqualTo(1), "a cleared part still owns its binding");
+            Assert.That(up.ControlPath, Is.Empty);
         }
 
         [Test]

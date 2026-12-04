@@ -1,6 +1,5 @@
 #if INPUTSYSTEM_SUPPORT
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace AlicizaX.Input
@@ -26,12 +25,11 @@ namespace AlicizaX.Input
                 return;
             }
 
-            InputAction action = ResolveAction();
-            Sprite sprite = null;
-            if (action != null)
-            {
-                Glyph.TryGetSprite(action, CompositePartName, out sprite);
-            }
+            // 有绑定路径但数据库没配图标时显示占位图；没有绑定（或绑定被清空）时不显示。
+            InputGlyphInfo info = ResolveGlyph();
+            Sprite sprite = info.Sprite != null
+                ? info.Sprite
+                : info.ControlPath.Length > 0 ? Glyph.Placeholder : null;
 
             if (targetImage.sprite != sprite)
             {

@@ -158,11 +158,14 @@ namespace AlicizaX.Input
     }
 
     /// <summary>
-    /// 一次重绑定的选项：修改哪条绑定（绑定分组或设备路径前缀、组合部分、第几条），监听时接受哪些控件、用什么取消，撞键怎么处理。
+    /// 一次重绑定的选项：修改哪条绑定（设备绑定集、组合部分、第几条），监听时接受哪些控件、用什么取消，撞键怎么处理。
     /// 从 <see cref="KeyboardMouse"/> 或 <see cref="Gamepad"/> 取默认值，再用 With 方法派生；派生返回新值，不改动原值。
     /// <para>
-    /// 绑定选择规则：绑定声明了分组且请求有 <see cref="BindingGroup"/> 时只按分组匹配；否则按绑定默认路径（为空时用已生效路径）
-    /// 是否落在 <see cref="ControlPaths"/> 中任一设备前缀之下匹配，设备布局有继承关系也算（&lt;DualShockGamepad&gt; 属于 &lt;Gamepad&gt;）。
+    /// 绑定选择规则与 <see cref="InputGlyph"/> 显示图标时相同，界面显示的和改动的总是同一条绑定：
+    /// 声明了分组的绑定按分组归属——<see cref="BindingGroup"/> 为 null（默认）时自动认资产里属于 <see cref="Target"/> 设备的控制方案的分组，
+    /// 资产没有这类方案时认约定名 KeyboardMouse / Gamepad；指定了分组时只认它。
+    /// 没声明分组的绑定、或 <see cref="BindingGroup"/> 为空串时，按绑定默认路径（为空时用已生效路径）是否落在 <see cref="ControlPaths"/>
+    /// 中任一设备前缀之下匹配，设备布局有继承关系也算（&lt;DualShockGamepad&gt; 属于 &lt;Gamepad&gt;）。
     /// 从未绑定过的空占位绑定只能靠分组选中。<see cref="Slot"/> 在匹配到的绑定里按声明顺序取第几条（0 为主绑定）。
     /// </para>
     /// </summary>
@@ -171,15 +174,13 @@ namespace AlicizaX.Input
         /// <summary>捕获到候选控件后再等待更合适控件的默认秒数。</summary>
         public const float DefaultWaitDelay = 0.1f;
 
-        private static readonly string[] KeyboardMousePaths = { "<Keyboard>", "<Mouse>" };
-        private static readonly string[] GamepadPaths = { "<Gamepad>" };
-
         // Input System 已默认排除指针位置与位移。这里再排除合成的 anyKey，以及摇杆的方向和单轴：
         // 按钮动作不会误把推摇杆当成按键，Vector2 动作仍能绑定整根摇杆。
         // 滚轮不是按钮控件，按钮动作本来就不会捕获它；不排除，轴动作（如缩放）才能绑定滚轮。
         private static readonly string[] KeyboardMouseExcluded = { "<Keyboard>/anyKey" };
         private static readonly string[] GamepadExcluded = { "<Gamepad>/leftStick/*", "<Gamepad>/rightStick/*" };
 
+        private RebindTarget _target;
         private string _bindingGroup;
         private string[] _controlPaths;
         private string _compositePartName;
@@ -191,9 +192,10 @@ namespace AlicizaX.Input
         private RebindConflictPolicy _conflictPolicy;
         private RebindConflictScope _conflictScope;
 
-        private RebindRequest(string bindingGroup, string[] controlPaths, string cancelPath, string[] excludedControls)
+        private RebindRequest(RebindTarget target, string[] controlPaths, string cancelPath, string[] excludedControls)
         {
-            _bindingGroup = bindingGroup;
+            _target = target;
+            _bindingGroup = null;
             _controlPaths = controlPaths;
             _compositePartName = null;
             _slot = 0;
@@ -205,18 +207,29 @@ namespace AlicizaX.Input
             _conflictScope = RebindConflictScope.ActionMap;
         }
 
-        /// <summary>键鼠默认值：分组 KeyboardMouse，接受键盘和鼠标按键，Esc 取消，撞键互换。</summary>
-        public static RebindRequest KeyboardMouse =>
-            new RebindRequest("KeyboardMouse", KeyboardMousePaths, "<Keyboard>/escape", KeyboardMouseExcluded);
+        /// <summary>键鼠默认值：自动分组，接受键盘和鼠标按键，Esc 取消，撞键互换。</summary>
+        public static RebindRequest KeyboardMouse => new RebindRequest(
+            RebindTarget.KeyboardMouse,
+            InputBindingSet.KeyboardMousePaths,
+            "<Keyboard>/escape",
+            KeyboardMouseExcluded);
 
-        /// <summary>手柄默认值：分组 Gamepad，接受手柄按键和整根摇杆（不含摇杆方向和单轴），Start 取消，撞键互换。</summary>
-        public static RebindRequest Gamepad =>
-            new RebindRequest("Gamepad", GamepadPaths, "<Gamepad>/start", GamepadExcluded);
+        /// <summary>手柄默认值：自动分组，接受手柄按键和整根摇杆（不含摇杆方向和单轴），Start 取消，撞键互换。</summary>
+        public static RebindRequest Gamepad => new RebindRequest(
+            RebindTarget.Gamepad,
+            InputBindingSet.GamepadPaths,
+            "<Gamepad>/start",
+            GamepadExcluded);
 
         /// <summary>取指定设备绑定集的默认值。</summary>
         public static RebindRequest For(RebindTarget target) => target == RebindTarget.Gamepad ? Gamepad : KeyboardMouse;
 
-        /// <summary>绑定分组名；为空时只按设备路径前缀选择绑定。</summary>
+        /// <summary>要修改的设备绑定集。</summary>
+        public readonly RebindTarget Target => _target;
+
+        /// <summary>
+        /// 绑定分组：null（默认）自动按资产的控制方案或约定名归属，空串只按 <see cref="ControlPaths"/> 归属，其他值只认这个分组。
+        /// </summary>
         public readonly string BindingGroup => _bindingGroup;
 
         /// <summary>
@@ -249,6 +262,7 @@ namespace AlicizaX.Input
         /// <summary>撞键检查范围。</summary>
         public readonly RebindConflictScope ConflictScope => _conflictScope;
 
+        /// <summary>改用指定的绑定分组；传 null 恢复自动，传空串表示只按设备路径前缀选择。</summary>
         public readonly RebindRequest WithBindingGroup(string bindingGroup)
         {
             RebindRequest copy = this;
@@ -319,6 +333,12 @@ namespace AlicizaX.Input
             copy._conflictScope = scope;
             return copy;
         }
+
+        /// <summary>选择绑定用的设备绑定集，与图标显示共用归属规则。</summary>
+        internal readonly InputBindingSet BindingSet => new InputBindingSet(
+            _target == RebindTarget.Gamepad ? InputWatch.InputType.Gamepad : InputWatch.InputType.KeyboardMouse,
+            _bindingGroup,
+            ControlPaths);
 
         // 复制调用方数组，之后调用方再改原数组不会影响请求。
         private static string[] CopyPaths(string[] paths, string parameterName)

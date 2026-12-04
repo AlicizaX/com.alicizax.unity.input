@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace AlicizaX.Input
 {
     /// <summary>
-    /// 单个输入 Profile 的静态元数据：稳定 ID、显示名、回退链和绑定组提示。
+    /// 单个输入 Profile 的静态元数据：稳定 ID、显示名、所属设备类型和图标回退链。
     /// </summary>
     public readonly struct InputProfileInfo
     {
@@ -18,24 +18,24 @@ namespace AlicizaX.Input
         /// <summary>供编辑器下拉框使用的显示名。</summary>
         public readonly string DisplayName;
 
+        /// <summary>Profile 所属的设备类型，决定图标显示动作上哪一类设备的绑定。</summary>
+        public readonly InputWatch.InputType InputType;
+
         /// <summary>图标解析回退链，按优先级排列。数组为只读共享数据，调用方不得修改。</summary>
         public readonly string[] FallbackIds;
-
-        /// <summary>输入绑定分组提示，用于绑定评分。数组为只读共享数据，调用方不得修改。</summary>
-        public readonly string[] BindingGroupHints;
 
         internal InputProfileInfo(
             InputWatch.InputProfile profile,
             string id,
             string displayName,
-            string[] fallbackIds,
-            string[] bindingGroupHints)
+            InputWatch.InputType inputType,
+            string[] fallbackIds)
         {
             Profile = profile;
             Id = id;
             DisplayName = displayName;
+            InputType = inputType;
             FallbackIds = fallbackIds;
-            BindingGroupHints = bindingGroupHints;
         }
     }
 
@@ -45,59 +45,53 @@ namespace AlicizaX.Input
     public static class InputProfileCatalog
     {
         private static readonly string[] NoFallbacks = Array.Empty<string>();
-        private static readonly string[] NoHints = Array.Empty<string>();
 
         private static readonly InputProfileInfo[] ProfilesByValue =
         {
-            new InputProfileInfo(InputWatch.InputProfile.Unknown, "Unknown", "Unknown", NoFallbacks, NoHints),
-            new InputProfileInfo(
-                InputWatch.InputProfile.Touch,
-                "Touch",
-                "Touch",
-                NoFallbacks,
-                new[] { "touch", "pen" }),
+            new InputProfileInfo(InputWatch.InputProfile.Unknown, "Unknown", "Unknown", InputWatch.InputType.Unknown, NoFallbacks),
+            new InputProfileInfo(InputWatch.InputProfile.Touch, "Touch", "Touch", InputWatch.InputType.Touch, NoFallbacks),
             new InputProfileInfo(
                 InputWatch.InputProfile.KeyboardMouse,
                 "KeyboardMouse",
                 "Keyboard & Mouse",
-                NoFallbacks,
-                new[] { "keyboard", "mouse", "keyboard&mouse", "keyboardmouse", "kbm" }),
+                InputWatch.InputType.KeyboardMouse,
+                NoFallbacks),
             new InputProfileInfo(
                 InputWatch.InputProfile.GenericGamepad,
                 "GenericGamepad",
                 "Generic Gamepad",
-                NoFallbacks,
-                new[] { "gamepad", "controller" }),
+                InputWatch.InputType.Gamepad,
+                NoFallbacks),
             new InputProfileInfo(
                 InputWatch.InputProfile.Xbox,
                 "Xbox",
                 "Xbox",
-                new[] { "GenericGamepad" },
-                new[] { "xbox", "xinput", "gamepad", "controller" }),
+                InputWatch.InputType.Gamepad,
+                new[] { "GenericGamepad" }),
             new InputProfileInfo(
                 InputWatch.InputProfile.PlayStation,
                 "PlayStation",
                 "PlayStation",
-                new[] { "GenericGamepad" },
-                new[] { "playstation", "dualshock", "dualsense", "gamepad", "controller" }),
+                InputWatch.InputType.Gamepad,
+                new[] { "GenericGamepad" }),
             new InputProfileInfo(
                 InputWatch.InputProfile.Switch,
                 "Switch",
                 "Switch",
-                new[] { "GenericGamepad", "Xbox" },
-                new[] { "switch", "nintendo", "joy-con", "joycon", "gamepad", "controller" }),
+                InputWatch.InputType.Gamepad,
+                new[] { "GenericGamepad", "Xbox" }),
             new InputProfileInfo(
                 InputWatch.InputProfile.SteamDeck,
                 "SteamDeck",
                 "Steam Deck",
-                new[] { "Xbox", "GenericGamepad" },
-                new[] { "steamdeck", "steam", "xbox", "xinput", "gamepad", "controller" }),
+                InputWatch.InputType.Gamepad,
+                new[] { "Xbox", "GenericGamepad" }),
             new InputProfileInfo(
                 InputWatch.InputProfile.SteamController,
                 "SteamController",
                 "Steam Controller",
-                new[] { "SteamDeck", "Xbox", "GenericGamepad" },
-                new[] { "steam", "steamcontroller", "xbox", "xinput", "gamepad", "controller" })
+                InputWatch.InputType.Gamepad,
+                new[] { "SteamDeck", "Xbox", "GenericGamepad" })
         };
 
         private static readonly InputProfileInfo[] EditableProfiles = BuildEditableProfiles();
@@ -120,6 +114,15 @@ namespace AlicizaX.Input
         {
             int index = (int)profile;
             return index >= 0 && index < IdsByValue.Length ? IdsByValue[index] : IdsByValue[(int)InputWatch.InputProfile.Unknown];
+        }
+
+        /// <summary>
+        /// 获取 Profile 所属的设备类型；越界值返回 <see cref="InputWatch.InputType.Unknown"/>。
+        /// </summary>
+        public static InputWatch.InputType GetInputType(InputWatch.InputProfile profile)
+        {
+            int index = (int)profile;
+            return index >= 0 && index < ProfilesByValue.Length ? ProfilesByValue[index].InputType : InputWatch.InputType.Unknown;
         }
 
         /// <summary>

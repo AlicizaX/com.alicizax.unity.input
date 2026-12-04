@@ -53,14 +53,13 @@ namespace AlicizaX.Input.Tests
 
                 void Query()
                 {
-                    UXInput.Glyph.TryGetSprite(jump, null, out _);
-                    UXInput.Glyph.TryGetTag(jump, null, out _, out _);
+                    UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse);
                 }
 
                 yield return InputAllocationCapture.Measure("glyph-sprite-tmp-first", Query);
-                Assert.That(UXInput.Glyph.TryGetTag(jump, null, out string tag, out string fallback), Is.True);
-                Assert.That(tag, Is.EqualTo("<sprite name=\"SpaceButton\">"));
-                Assert.That(fallback, Is.Empty, "a sprite hit does not need a readable-name fallback");
+                InputGlyphInfo info = UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse);
+                Assert.That(info.SpriteTag, Is.EqualTo("<sprite name=\"SpaceButton\">"));
+                Assert.That(info.Sprite, Is.SameAs(sprite));
                 yield return InputAllocationCapture.Measure("glyph-sprite-tmp-2000", () =>
                 {
                     for (int i = 0; i < 2000; i++) Query();
@@ -86,18 +85,19 @@ namespace AlicizaX.Input.Tests
                 actions[i] = map.AddAction("Capacity" + i, InputActionType.Button, "<Keyboard>/space");
             Asset.Enable();
 
+            // 新动作首次查询会生成并缓存它的绑定显示文本，只有稳态要求零分配。
             yield return InputAllocationCapture.Measure("glyph-binding-first-key", () =>
-                UXInput.Glyph.GetBindingControlPath(actions[0]));
+                UXInput.Glyph.Resolve(actions[0], null, InputWatch.InputProfile.KeyboardMouse));
             yield return InputAllocationCapture.Measure("glyph-binding-new-key", () =>
-                UXInput.Glyph.GetBindingControlPath(actions[1]), AssertZero);
+                UXInput.Glyph.Resolve(actions[1], null, InputWatch.InputProfile.KeyboardMouse));
             yield return InputAllocationCapture.Measure("glyph-binding-grow-to-80", () =>
             {
-                for (int i = 2; i < actions.Length; i++) UXInput.Glyph.GetBindingControlPath(actions[i]);
+                for (int i = 2; i < actions.Length; i++) UXInput.Glyph.Resolve(actions[i], null, InputWatch.InputProfile.KeyboardMouse);
             });
             yield return InputAllocationCapture.Measure("glyph-binding-80-steady", () =>
             {
                 for (int pass = 0; pass < 25; pass++)
-                    for (int i = 0; i < actions.Length; i++) UXInput.Glyph.GetBindingControlPath(actions[i]);
+                    for (int i = 0; i < actions.Length; i++) UXInput.Glyph.Resolve(actions[i], null, InputWatch.InputProfile.KeyboardMouse);
             }, AssertZero);
         }
 

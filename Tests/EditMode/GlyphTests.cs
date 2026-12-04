@@ -8,6 +8,8 @@ namespace AlicizaX.Input.Tests
     [TestFixture]
     public sealed class GlyphTests : InputDeviceTestBase
     {
+        private const InputWatch.InputProfile KeyboardMouse = InputWatch.InputProfile.KeyboardMouse;
+
         private GlyphDatabaseBuilder _builder;
         private InputGlyphDatabase _database;
 
@@ -72,20 +74,29 @@ namespace AlicizaX.Input.Tests
         }
 
         [Test]
-        public void BindingGroupHintsComeFromDatabaseConfiguration()
+        public void ProfilesOutsideTheCatalogOnlyServeAsFallbackTargets()
         {
             _builder = new GlyphDatabaseBuilder();
+            Sprite shared = _builder.CreateSprite("SharedButton");
             _database = _builder.Build(
                 null,
-                new GlyphProfileSpec { Id = "Xbox", Hints = new[] { "xbox", "pad" } });
+                new GlyphProfileSpec
+                {
+                    Id = "SharedPad",
+                    Entries = new[]
+                    {
+                        new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = shared }
+                    }
+                },
+                new GlyphProfileSpec { Id = "Xbox", Fallbacks = new[] { "SharedPad" } });
 
-            Assert.That(_database.TryGetBindingGroupHints("Xbox", out string[] hints), Is.True);
-            Assert.That(hints, Is.EqualTo(new[] { "xbox", "pad" }));
-            Assert.That(_database.TryGetBindingGroupHints("UnknownProfile", out _), Is.False);
+            Assert.That(_database.TryGetSprite("Xbox", "gamepad/buttonsouth", out Sprite viaShared), Is.True);
+            Assert.That(viaShared, Is.SameAs(shared));
+            Assert.That(_database.TryGetSprite("SharedPad", "gamepad/buttonsouth", out _), Is.False);
         }
 
         [Test]
-        public void GlyphTextQueryFallsBackToReadableNameInsteadOfPlaceholderSprite()
+        public void PathWithoutGlyphFallsBackToReadableNameAndLeavesPlaceholderToCaller()
         {
             AddKeyboard();
             _builder = new GlyphDatabaseBuilder();
@@ -93,22 +104,19 @@ namespace AlicizaX.Input.Tests
             _database = _builder.Build(placeholder, new GlyphProfileSpec { Id = "KeyboardMouse" });
             UXInput.Glyph.SetDatabase(_database);
 
-            Assert.That(
-                UXInput.Glyph.TryGetTag("<Keyboard>/space", out string tag, out string fallback),
-                Is.False);
-            Assert.That(tag, Is.Null);
-            Assert.That(fallback, Is.EqualTo("Space"));
-
-            Assert.That(UXInput.Glyph.TryGetSprite("<Keyboard>/space", out Sprite sprite), Is.True);
-            Assert.That(sprite, Is.SameAs(placeholder), "sprite queries may use the placeholder");
-            Assert.That(UXInput.Glyph.TryGetSprite("<Keyboard>/space", usePlaceholder: false, out sprite), Is.False);
-            Assert.That(sprite, Is.Null);
+            InputGlyphInfo info = UXInput.Glyph.Resolve("<Keyboard>/space", KeyboardMouse);
+            Assert.That(info.HasGlyph, Is.False);
+            Assert.That(info.Sprite, Is.Null, "the placeholder never pretends to be a hit");
+            Assert.That(info.SpriteTag, Is.Null);
+            Assert.That(info.DisplayName, Is.EqualTo("Space"));
+            Assert.That(info.ControlPath, Is.EqualTo("<Keyboard>/space"));
+            Assert.That(info.BindingIndex, Is.EqualTo(-1), "path queries have no binding");
+            Assert.That(UXInput.Glyph.Placeholder, Is.SameAs(placeholder));
         }
 
         [Test]
-        public void GlyphEntryResolvesToTmpTag()
+        public void GlyphEntryResolvesToSpriteAndTmpTag()
         {
-            AddGamepad();
             _builder = new GlyphDatabaseBuilder();
             Sprite south = _builder.CreateSprite("SouthButton");
             _database = _builder.Build(
@@ -123,12 +131,70 @@ namespace AlicizaX.Input.Tests
                 });
             UXInput.Glyph.SetDatabase(_database);
 
-            Assert.That(
-                UXInput.Glyph.TryGetTag("<Gamepad>/buttonSouth", out string tag, out _),
-                Is.True);
-            Assert.That(tag, Is.EqualTo("<sprite name=\"SouthButton\">"));
-            Assert.That(UXInput.Glyph.TryGetSprite("<Gamepad>/buttonSouth", usePlaceholder: false, out var sprite), Is.True);
-            Assert.That(sprite, Is.SameAs(south));
+            InputGlyphInfo info = UXInput.Glyph.Resolve("<Gamepad>/buttonSouth", InputWatch.InputProfile.GenericGamepad);
+            Assert.That(info.HasGlyph, Is.True);
+            Assert.That(info.SpriteTag, Is.EqualTo("<sprite name=\"SouthButton\">"));
+            Assert.That(info.Sprite, Is.SameAs(south));
+        }
+
+        [Test]
+        public void ResolveUsesTheRequestedProfileNotTheCurrentDevice()
+        {
+            AddKeyboard();
+            _builder = new GlyphDatabaseBuilder();
+            Sprite xbox = _builder.CreateSprite("XboxA");
+            Sprite playStation = _builder.CreateSprite("PsCross");
+            _database = _builder.Build(
+                null,
+                new GlyphProfileSpec
+                {
+                    Id = "Xbox",
+                    Entries = new[] { new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = xbox } }
+                },
+                new GlyphProfileSpec
+                {
+                    Id = "PlayStation",
+                    Entries = new[] { new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = playStation } }
+                },
+                new GlyphProfileSpec { Id = "SteamDeck", Fallbacks = new[] { "Xbox" } });
+            UXInput.Glyph.SetDatabase(_database);
+            InputAction jump = Action("Jump");
+            Asset.Disable();
+            jump.AddBinding("<Gamepad>/buttonSouth");
+            Asset.Enable();
+            Assert.That(UXInput.Watch.CurrentInputType, Is.EqualTo(InputWatch.InputType.KeyboardMouse));
+
+            Assert.That(UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.Xbox).Sprite, Is.SameAs(xbox));
+            Assert.That(UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.PlayStation).Sprite, Is.SameAs(playStation));
+            Assert.That(UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.SteamDeck).Sprite, Is.SameAs(xbox));
+            Assert.That(UXInput.Glyph.Resolve(jump, null, KeyboardMouse).ControlPath, Is.EqualTo("<Keyboard>/space"));
+        }
+
+        [Test]
+        public void ActionResolveReportsBindingAndGlyph()
+        {
+            AddKeyboard();
+            InputAction jump = Action("Jump");
+            _builder = new GlyphDatabaseBuilder();
+            Sprite space = _builder.CreateSprite("SpaceButton");
+            _database = _builder.Build(
+                null,
+                new GlyphProfileSpec
+                {
+                    Id = "KeyboardMouse",
+                    Entries = new[]
+                    {
+                        new GlyphEntrySpec { ControlPaths = new[] { "<Keyboard>/space" }, Sprite = space }
+                    }
+                });
+            UXInput.Glyph.SetDatabase(_database);
+
+            InputGlyphInfo info = UXInput.Glyph.Resolve(jump, null, KeyboardMouse);
+            Assert.That(info.BindingIndex, Is.Zero);
+            Assert.That(info.ControlPath, Is.EqualTo("<Keyboard>/space"));
+            Assert.That(info.Sprite, Is.SameAs(space));
+            Assert.That(info.SpriteTag, Is.EqualTo("<sprite name=\"SpaceButton\">"));
+            Assert.That(info.DisplayName, Is.Not.Empty);
         }
 
         [Test]
@@ -152,8 +218,8 @@ namespace AlicizaX.Input.Tests
             string secondProfileId = UXInput.Watch.CurrentProfileId;
             Assert.That(secondProfileId, Is.SameAs(firstProfileId), "profile id is a cached string");
 
-            string firstDisplay = UXInput.Glyph.GetDisplayName("<Keyboard>/space");
-            string secondDisplay = UXInput.Glyph.GetDisplayName("<Keyboard>/space");
+            string firstDisplay = UXInput.Glyph.Resolve("<Keyboard>/space", KeyboardMouse).DisplayName;
+            string secondDisplay = UXInput.Glyph.Resolve("<Keyboard>/space", KeyboardMouse).DisplayName;
             Assert.That(secondDisplay, Is.SameAs(firstDisplay), "display names are cached");
 
             string firstKey = UXInput.Glyph.GetGlyphKeyFromControlPath("<Keyboard>/space");
@@ -167,23 +233,30 @@ namespace AlicizaX.Input.Tests
             AddKeyboard();
             InputAction jump = Action("Jump");
 
-            string first = UXInput.Glyph.GetDisplayName(jump);
-            string second = UXInput.Glyph.GetDisplayName(jump);
+            string first = UXInput.Glyph.Resolve(jump, null, KeyboardMouse).DisplayName;
+            string second = UXInput.Glyph.Resolve(jump, null, KeyboardMouse).DisplayName;
             Assert.That(first, Is.Not.Empty);
-            Assert.That(second, Is.EqualTo(first));
+            Assert.That(second, Is.SameAs(first));
         }
 
         [Test]
         public void FallbackCyclesTerminateAndReturnNoEntry()
         {
             _builder = new GlyphDatabaseBuilder();
+            Sprite unrelated = _builder.CreateSprite("Unrelated");
             _database = _builder.Build(
                 null,
-                new GlyphProfileSpec { Id = "A", Fallbacks = new[] { "B" } },
-                new GlyphProfileSpec { Id = "B", Fallbacks = new[] { "A" } });
+                new GlyphProfileSpec { Id = "Xbox", Fallbacks = new[] { "PlayStation" } },
+                new GlyphProfileSpec { Id = "PlayStation", Fallbacks = new[] { "Xbox" } },
+                // 让图标键存在，回退链才会真的被遍历。
+                new GlyphProfileSpec
+                {
+                    Id = "Switch",
+                    Entries = new[] { new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = unrelated } }
+                });
 
-            Assert.That(_database.TryGetSprite("A", "gamepad/buttonsouth", out _), Is.False);
-            Assert.That(_database.TryGetSprite("B", "gamepad/buttonsouth", out _), Is.False);
+            Assert.That(_database.TryGetSprite("Xbox", "gamepad/buttonsouth", out _), Is.False);
+            Assert.That(_database.TryGetSprite("PlayStation", "gamepad/buttonsouth", out _), Is.False);
         }
 
         [Test]
@@ -196,8 +269,8 @@ namespace AlicizaX.Input.Tests
                 null,
                 new GlyphProfileSpec
                 {
-                    Id = "Specific",
-                    Fallbacks = new[] { "Fallback" },
+                    Id = "SteamDeck",
+                    Fallbacks = new[] { "Xbox" },
                     Entries = new[]
                     {
                         new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = near }
@@ -205,16 +278,16 @@ namespace AlicizaX.Input.Tests
                 },
                 new GlyphProfileSpec
                 {
-                    Id = "Fallback",
+                    Id = "Xbox",
                     Entries = new[]
                     {
                         new GlyphEntrySpec { ControlPaths = new[] { "<Gamepad>/buttonSouth" }, Sprite = far }
                     }
                 });
 
-            Assert.That(_database.TryGetSprite("Specific", "gamepad/buttonsouth", out Sprite specific), Is.True);
+            Assert.That(_database.TryGetSprite("SteamDeck", "gamepad/buttonsouth", out Sprite specific), Is.True);
             Assert.That(specific, Is.SameAs(near));
-            Assert.That(_database.TryGetSprite("Fallback", "gamepad/buttonsouth", out Sprite fallback), Is.True);
+            Assert.That(_database.TryGetSprite("Xbox", "gamepad/buttonsouth", out Sprite fallback), Is.True);
             Assert.That(fallback, Is.SameAs(far));
         }
 
@@ -245,65 +318,32 @@ namespace AlicizaX.Input.Tests
             _database = _builder.Build(null, new GlyphProfileSpec { Id = "KeyboardMouse" });
             UXInput.Glyph.SetDatabase(_database);
 
-            Assert.That(
-                UXInput.Glyph.TryGetSprite("<Keyboard>/space", out Sprite sprite),
-                Is.False);
-            Assert.That(sprite, Is.Null);
+            Assert.That(UXInput.Glyph.Resolve("<Keyboard>/space", KeyboardMouse).Sprite, Is.Null);
+            Assert.That(UXInput.Glyph.Placeholder, Is.Null);
             Assert.That(_database.Placeholder, Is.Null);
+
+            UXInput.Glyph.SetDatabase(null);
+            Assert.That(UXInput.Glyph.Placeholder, Is.Null, "no database means no placeholder");
         }
 
         [Test]
         public void NullAndEmptyGlyphQueriesAreSafe()
         {
-            Assert.That(UXInput.Glyph.GetBindingControlPath(null), Is.Empty);
-            Assert.That(UXInput.Glyph.GetDisplayName((InputAction)null), Is.Empty);
+            AssertEmpty(UXInput.Glyph.Resolve((InputAction)null, null, KeyboardMouse));
+            AssertEmpty(UXInput.Glyph.Resolve((string)null, KeyboardMouse));
+            AssertEmpty(UXInput.Glyph.Resolve(string.Empty, KeyboardMouse));
+            AssertEmpty(default);
             Assert.That(UXInput.Glyph.GetGlyphKeyFromControlPath(null), Is.Empty);
-            Assert.That(
-                UXInput.Glyph.TryGetSprite((string)null, out Sprite sprite),
-                Is.False);
-            Assert.That(sprite, Is.Null);
-            Assert.That(
-                UXInput.Glyph.TryGetTag((InputAction)null, null, out string tag, out string fallback),
-                Is.False);
-            Assert.That(tag, Is.Null);
-            Assert.That(fallback, Is.Empty);
         }
 
-        [Test]
-        public void ActionReferenceOverloadsMatchActionOverloads()
+        private static void AssertEmpty(in InputGlyphInfo info)
         {
-            AddKeyboard();
-            InputAction jump = Action("Jump");
-            _builder = new GlyphDatabaseBuilder();
-            Sprite space = _builder.CreateSprite("SpaceButton");
-            _database = _builder.Build(
-                null,
-                new GlyphProfileSpec
-                {
-                    Id = "KeyboardMouse",
-                    Entries = new[]
-                    {
-                        new GlyphEntrySpec { ControlPaths = new[] { "<Keyboard>/space" }, Sprite = space }
-                    }
-                });
-            UXInput.Glyph.SetDatabase(_database);
-
-            InputActionReference reference = InputActionReference.Create(jump);
-            try
-            {
-                Assert.That(
-                    UXInput.Glyph.TryGetSprite(reference, null, out Sprite fromReference),
-                    Is.True);
-                Assert.That(
-                    UXInput.Glyph.TryGetSprite(jump, null, out Sprite fromAction),
-                    Is.True);
-                Assert.That(fromReference, Is.SameAs(fromAction));
-                Assert.That(UXInput.Glyph.GetBindingControlPath(reference), Is.EqualTo("<Keyboard>/space"));
-            }
-            finally
-            {
-                Object.DestroyImmediate(reference);
-            }
+            Assert.That(info.BindingIndex, Is.EqualTo(-1));
+            Assert.That(info.ControlPath, Is.Empty);
+            Assert.That(info.DisplayName, Is.Empty);
+            Assert.That(info.Sprite, Is.Null);
+            Assert.That(info.SpriteTag, Is.Null);
+            Assert.That(info.HasGlyph, Is.False);
         }
     }
 }

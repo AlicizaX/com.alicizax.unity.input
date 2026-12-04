@@ -47,7 +47,7 @@ public sealed class TestRebindScript : MonoBehaviour
         _rebind.OnRebindEnded += OnRebindEnded;
         _rebind.OnPendingChanged += RefreshView;
         _rebind.OnBindingsChanged += RefreshView;
-        _watch.OnContextChanged += OnContextChanged;
+        _watch.OnLatestChanged += OnLatestChanged;
 
         RefreshView();
     }
@@ -63,7 +63,7 @@ public sealed class TestRebindScript : MonoBehaviour
         _rebind.OnRebindEnded -= OnRebindEnded;
         _rebind.OnPendingChanged -= RefreshView;
         _rebind.OnBindingsChanged -= RefreshView;
-        _watch.OnContextChanged -= OnContextChanged;
+        _watch.OnLatestChanged -= OnLatestChanged;
         _rebind = null;
         _watch = null;
     }
@@ -122,7 +122,8 @@ public sealed class TestRebindScript : MonoBehaviour
         Report(result);
     }
 
-    private void OnContextChanged(InputWatch.InputContext context)
+    // 只在某类设备换了手柄或识别结果变了时刷新；在键鼠和手柄之间来回切换不会触发。
+    private void OnLatestChanged(InputWatch.InputContext context)
     {
         RefreshView();
     }
@@ -149,19 +150,21 @@ public sealed class TestRebindScript : MonoBehaviour
     {
         bool hasBinding = TryGetBinding(out InputBindingRef binding);
         string path = hasBinding ? _rebind.GetPath(binding) : string.Empty;
+        // 按目标设备类型最近用过的设备显示图标，不跟随当前设备：用键鼠操作手柄栏时，手柄栏仍显示上次那只手柄的图标。
+        InputWatch.InputType inputType = target == RebindTarget.Gamepad ? InputWatch.InputType.Gamepad : InputWatch.InputType.KeyboardMouse;
+        InputGlyphInfo glyph = UXInput.Glyph.Resolve(path, UXInput.Watch.GetLatest(inputType).InputProfile);
 
         if (bindingText != null)
         {
-            string display = UXInput.Glyph.GetDisplayName(path);
+            string display = glyph.DisplayName;
             string text = !hasBinding ? "<none>" : string.IsNullOrEmpty(display) ? "<unbound>" : display;
             bindingText.text = hasBinding && _rebind.IsPending(binding) ? text + " *" : text;
         }
 
         if (bindingIcon != null)
         {
-            bool hasSprite = UXInput.Glyph.TryGetSprite(path, out Sprite sprite);
-            bindingIcon.sprite = hasSprite ? sprite : null;
-            bindingIcon.enabled = hasSprite;
+            bindingIcon.sprite = glyph.Sprite;
+            bindingIcon.enabled = glyph.Sprite != null;
         }
 
         SetInteractable(!_rebind.IsRebinding);

@@ -2,7 +2,6 @@
 using System;
 using TMPro;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace AlicizaX.Input
 {
@@ -42,22 +41,10 @@ namespace AlicizaX.Input
 
             CacheTemplateText();
 
-            InputAction action = ResolveAction();
-            if (action == null)
-            {
-                ApplyText(_templateText);
-                return;
-            }
-
-            string replacementToken = Glyph.TryGetTag(
-                action,
-                CompositePartName,
-                out string tag,
-                out string displayFallback)
-                ? tag
-                : displayFallback;
-
-            if (string.IsNullOrEmpty(replacementToken))
+            // 没有动作或绑定时 DisplayName 为空串，显示模板原文。
+            InputGlyphInfo info = ResolveGlyph();
+            string replacementToken = info.SpriteTag ?? info.DisplayName;
+            if (replacementToken.Length == 0)
             {
                 ApplyText(_templateText);
                 return;

@@ -206,10 +206,11 @@ namespace AlicizaX.Input.Tests
             InputAction jump = Action("Jump");
             // 预热与测量完全相同的调用路径：首次 JIT 的字符串字面量驻留不属于稳态分配。
             _ = UXInput.Watch.CurrentProfileId;
-            UXInput.Glyph.GetDisplayName("<Keyboard>/space");
+            _ = UXInput.Watch.GetLatest(InputWatch.InputType.Gamepad);
+            UXInput.Glyph.Resolve("<Keyboard>/space", InputWatch.InputProfile.KeyboardMouse);
             UXInput.Glyph.GetGlyphKeyFromControlPath("<Keyboard>/space");
-            UXInput.Glyph.GetDisplayName(jump);
-            UXInput.Glyph.GetBindingControlPath(jump);
+            UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse);
+            UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.Xbox);
 
             long bytes = 0;
             yield return InputAllocationCapture.Measure(
@@ -219,10 +220,11 @@ namespace AlicizaX.Input.Tests
                     for (int i = 0; i < 2000; i++)
                     {
                         _ = UXInput.Watch.CurrentProfileId;
-                        _ = UXInput.Glyph.GetDisplayName("<Keyboard>/space");
+                        _ = UXInput.Watch.GetLatest(InputWatch.InputType.Gamepad);
+                        _ = UXInput.Glyph.Resolve("<Keyboard>/space", InputWatch.InputProfile.KeyboardMouse);
                         _ = UXInput.Glyph.GetGlyphKeyFromControlPath("<Keyboard>/space");
-                        _ = UXInput.Glyph.GetDisplayName(jump);
-                        _ = UXInput.Glyph.GetBindingControlPath(jump);
+                        _ = UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse);
+                        _ = UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.Xbox);
                     }
                 },
                 (measuredBytes, _) => bytes = measuredBytes);
@@ -330,7 +332,7 @@ namespace AlicizaX.Input.Tests
             long firstDisplayBytes = -1;
             yield return InputAllocationCapture.Measure(
                 "glyph-first-display-name",
-                () => UXInput.Glyph.GetDisplayName("<Keyboard>/enter"),
+                () => UXInput.Glyph.Resolve("<Keyboard>/enter", InputWatch.InputProfile.KeyboardMouse),
                 (measuredBytes, _) => firstDisplayBytes = measuredBytes);
 
             TestContext.WriteLine("FIRST_USE,glyph-display," + firstDisplayBytes);
@@ -347,7 +349,7 @@ namespace AlicizaX.Input.Tests
                 {
                     for (int i = 0; i < 2000; i++)
                     {
-                        UXInput.Glyph.GetDisplayName("<Keyboard>/enter");
+                        UXInput.Glyph.Resolve("<Keyboard>/enter", InputWatch.InputProfile.KeyboardMouse);
                     }
                 },
                 (measuredBytes, _) => steadyDisplayBytes = measuredBytes);
@@ -357,7 +359,7 @@ namespace AlicizaX.Input.Tests
             long firstBindingDisplayBytes = -1;
             yield return InputAllocationCapture.Measure(
                 "glyph-first-binding-display",
-                () => UXInput.Glyph.GetDisplayName(jump),
+                () => UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse),
                 (measuredBytes, _) => firstBindingDisplayBytes = measuredBytes);
 
             TestContext.WriteLine("FIRST_USE,glyph-binding-display," + firstBindingDisplayBytes);
@@ -371,7 +373,7 @@ namespace AlicizaX.Input.Tests
                 {
                     for (int i = 0; i < 2000; i++)
                     {
-                        UXInput.Glyph.GetDisplayName(jump);
+                        UXInput.Glyph.Resolve(jump, null, InputWatch.InputProfile.KeyboardMouse);
                     }
                 },
                 (measuredBytes, _) => steadyBindingDisplayBytes = measuredBytes);

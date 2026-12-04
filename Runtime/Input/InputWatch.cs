@@ -14,13 +14,26 @@ namespace AlicizaX.Input
         private const float DefaultMouseDeltaThreshold = 4f;
         private const string DefaultKeyboardMouseName = "Keyboard&Mouse";
         private const string DefaultTouchName = "Touchscreen";
+        private const string DefaultGamepadName = "Gamepad";
+        private const int InputTypeCount = 4;
+        private const int MaxRefreshPasses = 4;
+
+        private static readonly InputContext DefaultGamepadContext =
+            new InputContext(InputType.Gamepad, InputProfile.GenericGamepad, -1, DefaultGamepadName);
 
         private InputAction _anyInputAction;
         private readonly Dictionary<InputDevice, InputContext> _contexts = new Dictionary<InputDevice, InputContext>(8);
         private readonly InputContext _defaultContext;
+        // 按 InputType 下标保存每类设备最近一次的上下文。
+        private readonly InputContext[] _latest = new InputContext[InputTypeCount];
+        // 按优先级从高到低排好；增删时整体替换，遍历中途增删不影响正在进行的识别。
+        private ResolverEntry[] _resolvers = Array.Empty<ResolverEntry>();
         private InputDevice _currentDevice;
         private float _mouseTravel;
         private float _mouseDeltaThreshold = DefaultMouseDeltaThreshold;
+        private int _resolveDepth;
+        private bool _refreshing;
+        private bool _refreshPending;
 
         internal InputWatch()
         {
@@ -51,12 +64,24 @@ namespace AlicizaX.Input
         public event Action<InputType> OnInputTypeChanged;
         public event Action<InputProfile> OnInputProfileChanged;
 
+        /// <summary>
+        /// 某类设备最近的上下文（<see cref="GetLatest"/> 的结果）变化时触发，参数是新的上下文。
+        /// 按设备类型分栏的界面（例如键位设置的键鼠栏和手柄栏）订阅它：切回已用过的设备不会触发，换了手柄或识别结果变了才触发。
+        /// </summary>
+        public event Action<InputContext> OnLatestChanged;
+
+        /// <summary>
+        /// 是否运行在 Steam Deck 上，决定内置规则把认不出的手柄当成 Steam Deck。默认读环境变量 SteamDeck，测试可以改写。
+        /// </summary>
+        internal bool IsSteamDeckEnvironment { get; set; } = InputProfileRules.IsSteamDeckEnvironment;
+
         internal void Initialize()
         {
             CreateAnyInputAction();
             _anyInputAction.Enable();
             InputSystem.onDeviceChange += OnDeviceChange;
             SetCurrentContext(ResolveInitialContext(), null, true);
+            FlushPendingRefresh();
         }
 
         internal void Shutdown()
@@ -70,6 +95,9 @@ namespace AlicizaX.Input
                 _anyInputAction = null;
             }
             _contexts.Clear();
+            Array.Clear(_latest, 0, _latest.Length);
+            _resolvers = Array.Empty<ResolverEntry>();
+            _refreshPending = false;
             _currentDevice = null;
             _mouseTravel = 0f;
             Current = _defaultContext;
@@ -77,11 +105,12 @@ namespace AlicizaX.Input
             OnInputActivity = null;
             OnInputTypeChanged = null;
             OnInputProfileChanged = null;
+            OnLatestChanged = null;
         }
 
         /// <summary>
-        /// 构建指定设备的输入上下文。只组装现有字符串与值类型，不产生托管分配；
-        /// 高频路径仍应使用内部的 <see cref="ResolveContext"/>，它按设备缓存结果。
+        /// 获取设备的输入上下文。已加入输入系统的设备按设备缓存，Profile 适配器每台设备只问一次；
+        /// 未加入的设备每次现算、不缓存。缓存命中后不分配。
         /// </summary>
         public InputContext BuildContext(InputDevice device)
         {
@@ -90,22 +119,139 @@ namespace AlicizaX.Input
                 return _defaultContext;
             }
 
-            InputType inputType = ResolveInputType(device);
-            if (inputType == InputType.KeyboardMouse)
+            InputContext context = device.added ? ResolveContext(device) : BuildContextCore(device);
+            if (!_refreshPending)
             {
-                return InputContext.KeyboardMouse(device);
+                return context;
             }
 
-            if (inputType == InputType.Touch)
+            // 识别途中有适配器要求重新识别：做完后按新结果返回。
+            FlushPendingRefresh();
+            return device.added ? ResolveContext(device) : context;
+        }
+
+        /// <summary>
+        /// 某类设备最近的上下文：当前设备是这一类时就是 <see cref="Current"/>，否则是这一类最后用过的设备，
+        /// 从没用过时是这一类的默认上下文（手柄为 <see cref="InputProfile.GenericGamepad"/>）。
+        /// 设备拔掉后仍保留它的上下文，界面不会因为断线闪回通用图标。<see cref="InputType.Unknown"/> 返回 default。
+        /// </summary>
+        public InputContext GetLatest(InputType inputType)
+        {
+            int index = (int)inputType;
+            if (index > 0 && index < _latest.Length && _latest[index].IsValid)
             {
-                return InputContext.Touch(device);
+                return _latest[index];
             }
 
-            return new InputContext(
-                inputType,
-                ResolveInputProfile(device, inputType),
-                device.deviceId,
-                GetDeviceName(device));
+            switch (inputType)
+            {
+                case InputType.KeyboardMouse:
+                    return InputContext.KeyboardMouse();
+                case InputType.Touch:
+                    return InputContext.Touch();
+                case InputType.Gamepad:
+                    return DefaultGamepadContext;
+                default:
+                    return default;
+            }
+        }
+
+        /// <summary>
+        /// 注册手柄 Profile 适配器，<paramref name="priority"/> 越大越先问，同优先级按注册顺序。
+        /// 同一实例再次注册只更新优先级。注册后立即重新识别。
+        /// </summary>
+        public void AddProfileResolver(IInputProfileResolver resolver, int priority = 0)
+        {
+            if (resolver == null)
+            {
+                throw new ArgumentNullException(nameof(resolver));
+            }
+
+            ResolverEntry[] current = _resolvers;
+            int existing = IndexOfResolver(current, resolver);
+            var next = new ResolverEntry[existing >= 0 ? current.Length : current.Length + 1];
+            var entry = new ResolverEntry(resolver, priority);
+            int write = 0;
+            bool inserted = false;
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (i == existing)
+                {
+                    continue;
+                }
+
+                if (!inserted && current[i].Priority < priority)
+                {
+                    next[write++] = entry;
+                    inserted = true;
+                }
+
+                next[write++] = current[i];
+            }
+
+            if (!inserted)
+            {
+                next[write] = entry;
+            }
+
+            _resolvers = next;
+            RefreshProfiles();
+        }
+
+        /// <summary>
+        /// 移除手柄 Profile 适配器。移除后立即重新识别；没注册过时返回 false。
+        /// </summary>
+        public bool RemoveProfileResolver(IInputProfileResolver resolver)
+        {
+            ResolverEntry[] current = _resolvers;
+            int index = IndexOfResolver(current, resolver);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            var next = new ResolverEntry[current.Length - 1];
+            Array.Copy(current, 0, next, 0, index);
+            Array.Copy(current, index + 1, next, index, next.Length - index);
+            _resolvers = next;
+            RefreshProfiles();
+            return true;
+        }
+
+        /// <summary>
+        /// 丢弃所有设备的识别结果并重新识别当前和最近的手柄，结果变化时照常触发上下文、Profile 和 <see cref="OnLatestChanged"/> 事件。
+        /// 平台映射变化（例如 Steam Input 槽位变化）时由适配器调用。适配器识别途中调用会推迟到这次识别结束后。
+        /// </summary>
+        public void RefreshProfiles()
+        {
+            if (_resolveDepth > 0 || _refreshing)
+            {
+                _refreshPending = true;
+                return;
+            }
+
+            _refreshing = true;
+            try
+            {
+                int pass = 0;
+                do
+                {
+                    _refreshPending = false;
+                    RefreshProfilesCore();
+                }
+                while (_refreshPending && ++pass < MaxRefreshPasses);
+            }
+            finally
+            {
+                _refreshing = false;
+            }
+
+            if (_refreshPending)
+            {
+                _refreshPending = false;
+                Debug.LogWarning("InputWatch: profile resolvers kept requesting RefreshProfiles; stopped after "
+                                 + MaxRefreshPasses + " passes.");
+            }
         }
 
         /// <summary>
@@ -120,9 +266,127 @@ namespace AlicizaX.Input
 
             if (ReferenceEquals(device, _currentDevice)) return Current;
             if (_contexts.TryGetValue(device, out InputContext context)) return context;
-            context = BuildContext(device);
-            _contexts.Add(device, context);
+            context = BuildContextCore(device);
+            _contexts[device] = context;
             return context;
+        }
+
+        private InputContext BuildContextCore(InputDevice device)
+        {
+            InputType inputType = ResolveInputType(device);
+            if (inputType == InputType.KeyboardMouse)
+            {
+                return InputContext.KeyboardMouse(device);
+            }
+
+            if (inputType == InputType.Touch)
+            {
+                return InputContext.Touch(device);
+            }
+
+            return new InputContext(
+                inputType,
+                inputType == InputType.Gamepad ? ResolveGamepadProfile(device) : InputProfile.Unknown,
+                device.deviceId,
+                GetDeviceName(device));
+        }
+
+        /// <summary>
+        /// 按优先级问适配器，都不确定时用内置规则。
+        /// </summary>
+        private InputProfile ResolveGamepadProfile(InputDevice device)
+        {
+            ResolverEntry[] resolvers = _resolvers;
+            _resolveDepth++;
+            try
+            {
+                for (int i = 0; i < resolvers.Length; i++)
+                {
+                    if (TryAskResolver(resolvers[i].Resolver, device, out InputProfile profile))
+                    {
+                        return profile;
+                    }
+                }
+
+                return InputProfileRules.Resolve(device, IsSteamDeckEnvironment);
+            }
+            finally
+            {
+                _resolveDepth--;
+            }
+        }
+
+        private static bool TryAskResolver(IInputProfileResolver resolver, InputDevice device, out InputProfile profile)
+        {
+            try
+            {
+                if (!resolver.TryResolve(device, out profile))
+                {
+                    return false;
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                profile = InputProfile.Unknown;
+                return false;
+            }
+
+            if (InputProfileCatalog.GetInputType(profile) == InputType.Gamepad)
+            {
+                return true;
+            }
+
+            Debug.LogWarning(string.Concat(
+                resolver.GetType().Name, " resolved ", device.name, " to non-gamepad profile ", profile.ToString(), "; ignored."));
+            return false;
+        }
+
+        /// <summary>
+        /// 只有手柄的识别结果依赖适配器：清空缓存后重新识别最近的手柄，它若是当前设备就一并更新当前上下文。
+        /// 其他手柄下次有输入时再识别。
+        /// </summary>
+        private void RefreshProfilesCore()
+        {
+            _contexts.Clear();
+            InputContext latestPad = _latest[(int)InputType.Gamepad];
+            InputDevice device = latestPad.IsValid ? InputSystem.GetDeviceById(latestPad.DeviceId) : null;
+            if (device == null)
+            {
+                return;
+            }
+
+            InputContext rebuilt = BuildContextCore(device);
+            _contexts[device] = rebuilt;
+            if (Current.InputType == InputType.Gamepad && Current.DeviceId == latestPad.DeviceId)
+            {
+                SetCurrentContext(rebuilt, device);
+            }
+            else if (StoreLatest(rebuilt))
+            {
+                OnLatestChanged?.Invoke(rebuilt);
+            }
+        }
+
+        private void FlushPendingRefresh()
+        {
+            if (_refreshPending)
+            {
+                RefreshProfiles();
+            }
+        }
+
+        private static int IndexOfResolver(ResolverEntry[] resolvers, IInputProfileResolver resolver)
+        {
+            for (int i = 0; i < resolvers.Length; i++)
+            {
+                if (ReferenceEquals(resolvers[i].Resolver, resolver))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
         }
 
         private void CreateAnyInputAction()
@@ -169,6 +433,7 @@ namespace AlicizaX.Input
             else
                 SetCurrentContext(ResolveContext(device), device);
             OnInputActivity?.Invoke(Current);
+            FlushPendingRefresh();
         }
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
@@ -200,6 +465,8 @@ namespace AlicizaX.Input
 
                     break;
             }
+
+            FlushPendingRefresh();
         }
 
         private void SetCurrentContext(InputContext context, InputDevice device = null, bool forceEmit = false)
@@ -212,7 +479,9 @@ namespace AlicizaX.Input
                 return;
             }
 
+            // 先更新全部状态再发事件，监听者在任一事件里读到的 Current 和 GetLatest 都已是新值。
             Current = context;
+            bool latestChanged = StoreLatest(context);
             OnContextChanged?.Invoke(context);
 
             if (forceEmit || previousContext.InputType != context.InputType)
@@ -224,6 +493,23 @@ namespace AlicizaX.Input
             {
                 OnInputProfileChanged?.Invoke(context.InputProfile);
             }
+
+            if (latestChanged)
+            {
+                OnLatestChanged?.Invoke(context);
+            }
+        }
+
+        private bool StoreLatest(in InputContext context)
+        {
+            int index = (int)context.InputType;
+            if (index <= 0 || index >= _latest.Length || _latest[index].Equals(context))
+            {
+                return false;
+            }
+
+            _latest[index] = context;
+            return true;
         }
 
         private InputContext ResolveInitialContext()
@@ -380,62 +666,6 @@ namespace AlicizaX.Input
                    || InputStringUtility.ContainsIgnoreCase(layout, "DualSense");
         }
 
-        private InputProfile ResolveInputProfile(InputDevice device, InputType inputType)
-        {
-            switch (inputType)
-            {
-                case InputType.KeyboardMouse:
-                    return InputProfile.KeyboardMouse;
-                case InputType.Touch:
-                    return InputProfile.Touch;
-                case InputType.Gamepad:
-                    break;
-                default:
-                    return InputProfile.Unknown;
-            }
-
-            if (DeviceTextContains(device, "Steam Deck"))
-            {
-                return InputProfile.SteamDeck;
-            }
-
-            if (DeviceTextContains(device, "Steam"))
-            {
-                return InputProfile.SteamController;
-            }
-
-            if (DeviceTextContains(device, "DualShock")
-                || DeviceTextContains(device, "DualSense")
-                || DeviceTextContains(device, "PlayStation"))
-            {
-                return InputProfile.PlayStation;
-            }
-
-            if (DeviceTextContains(device, "Xbox"))
-            {
-                return InputProfile.Xbox;
-            }
-
-            if (DeviceTextContains(device, "Switch")
-                || DeviceTextContains(device, "Joy-Con")
-                || DeviceTextContains(device, "JoyCon"))
-            {
-                return InputProfile.Switch;
-            }
-
-            return InputProfile.GenericGamepad;
-        }
-
-        private bool DeviceTextContains(InputDevice device, string token)
-        {
-            return InputStringUtility.ContainsIgnoreCase(device.layout, token)
-                   || InputStringUtility.ContainsIgnoreCase(device.displayName, token)
-                   || InputStringUtility.ContainsIgnoreCase(device.name, token)
-                   || InputStringUtility.ContainsIgnoreCase(device.description.manufacturer, token)
-                   || InputStringUtility.ContainsIgnoreCase(device.description.product, token)
-                   || InputStringUtility.ContainsIgnoreCase(device.description.interfaceName, token);
-        }
-
         private string GetDeviceName(InputDevice device)
         {
             return !string.IsNullOrWhiteSpace(device.displayName) ? device.displayName : device.name;
@@ -448,6 +678,18 @@ namespace AlicizaX.Input
 #else
             return Application.isMobilePlatform;
 #endif
+        }
+
+        private readonly struct ResolverEntry
+        {
+            internal readonly IInputProfileResolver Resolver;
+            internal readonly int Priority;
+
+            internal ResolverEntry(IInputProfileResolver resolver, int priority)
+            {
+                Resolver = resolver;
+                Priority = priority;
+            }
         }
 
         public enum InputType : byte
