@@ -93,7 +93,7 @@ namespace AlicizaX.Input
         private InputReader _reader;
         private ulong _activationSerial;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
         private readonly HashSet<InputAction> _warnedNonButtonActions = new HashSet<InputAction>();
 #endif
 
@@ -130,7 +130,7 @@ namespace AlicizaX.Input
             _actionStates.Clear();
             _reader = null;
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             _warnedNonButtonActions.Clear();
 #endif
         }
@@ -164,7 +164,7 @@ namespace AlicizaX.Input
 
             if (inputAction == null || holder == null)
             {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
                 if (inputAction == null && action != null && asset != null)
                 {
                     Debug.LogWarning(
@@ -181,7 +181,7 @@ namespace AlicizaX.Input
                 return false;
             }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             if (inputAction.type != InputActionType.Button && _warnedNonButtonActions.Add(inputAction))
             {
                 Debug.LogWarning(

@@ -46,7 +46,7 @@ namespace AlicizaX.Input
             _actions = null;
             _actionLookup.Clear();
             _compositeParts.Clear();
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             OnRead = null;
             OnContinuousRead = null;
 #endif
@@ -184,8 +184,8 @@ namespace AlicizaX.Input
             CompositePartToggle
         }
 
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        /// <summary>诊断读取记录。仅编辑器与开发版存在。</summary>
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
+        /// <summary>诊断读取记录。仅编辑器与诊断构建（开发版，或 6.6+ 的 Instrumented 及以上托管代码变体）存在。</summary>
         public readonly struct ReadTrace
         {
             public readonly ReadTraceKind Kind;
@@ -202,33 +202,33 @@ namespace AlicizaX.Input
             }
         }
 
-        /// <summary>一次触发、切换读取发生时触发。仅编辑器与开发版存在。</summary>
+        /// <summary>一次触发、切换读取发生时触发。仅编辑器与诊断构建（开发版，或 6.6+ 的 Instrumented 及以上托管代码变体）存在。</summary>
         public event Action<ReadTrace> OnRead;
 
-        /// <summary>连续读取读到有效按下状态时触发，可能高频。仅编辑器与开发版存在。</summary>
+        /// <summary>连续读取读到有效按下状态时触发，可能高频。仅编辑器与诊断构建（开发版，或 6.6+ 的 Instrumented 及以上托管代码变体）存在。</summary>
         public event Action<ReadTrace> OnContinuousRead;
 #endif
 
-        [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD")]
+        [Conditional("UNITY_EDITOR"), Conditional("ENABLE_PROFILER"), Conditional("UNITY_INCLUDE_INSTRUMENTATION")]
         private void RaiseReadTrace(ReadTraceKind kind, InputAction action, string compositePartName, bool boolValue)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             OnRead?.Invoke(new ReadTrace(kind, action, compositePartName, boolValue));
 #endif
         }
 
-        [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD")]
+        [Conditional("UNITY_EDITOR"), Conditional("ENABLE_PROFILER"), Conditional("UNITY_INCLUDE_INSTRUMENTATION")]
         private void RaiseContinuousReadTrace(ReadTraceKind kind, InputAction action, string compositePartName, bool boolValue)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             OnContinuousRead?.Invoke(new ReadTrace(kind, action, compositePartName, boolValue));
 #endif
         }
 
-        [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD")]
+        [Conditional("UNITY_EDITOR"), Conditional("ENABLE_PROFILER"), Conditional("UNITY_INCLUDE_INSTRUMENTATION")]
         private static void TraceButtonState(ReadTraceKind kind, InputAction action, string compositePartName, bool boolValue)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || ENABLE_PROFILER || UNITY_INCLUDE_INSTRUMENTATION
             InputReader reader = UXInput.Reader;
             if (reader != null) reader.RaiseReadTrace(kind, action, compositePartName, boolValue);
 #endif
