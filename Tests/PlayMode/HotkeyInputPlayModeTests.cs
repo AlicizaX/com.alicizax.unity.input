@@ -625,6 +625,8 @@ namespace AlicizaX.Input.Tests
             public UniTask<UIWindow> ShowUI(RuntimeTypeHandle handle, object userData = null) => throw new NotSupportedException();
             public UniTask<UIWindow> ShowUI(RuntimeTypeHandle handle, CancellationToken cancellationToken, object userData = null) => throw new NotSupportedException();
             public T ShowUISync<T>(object userData = null) where T : UIWindow => throw new NotSupportedException();
+            public UniTask<bool> PreloadUIAsync<T>(CancellationToken cancellationToken = default) where T : UIWindow => throw new NotSupportedException();
+            public UniTask<bool> PreloadUIAsync(RuntimeTypeHandle handle, CancellationToken cancellationToken = default) => throw new NotSupportedException();
             public UIViewTransition CloseUI<T>(bool force = false, bool skipTransition = false) where T : UIWindow => throw new NotSupportedException();
             public UIViewTransition CloseUI(RuntimeTypeHandle handle, bool force = false, bool skipTransition = false) => throw new NotSupportedException();
             public bool IsOpen<T>() where T : UIWindow => throw new NotSupportedException();
